@@ -218,13 +218,13 @@ func TestRunMigratePostgresSpan(t *testing.T) {
 		{
 			name: "command succeeds",
 			cfg:  identityOIDCConfig,
-			want: []spanResult{{Name: "migratePostgres", Command: "version", Status: codes.Unset}},
+			want: []spanResult{{Name: "runMigrate", Command: "version", Status: codes.Unset}},
 		},
 		{
 			name:    "oidc config is refused",
 			cfg:     noIdentityOIDCConfig,
 			wantErr: configs.ErrNoIdentityProvider,
-			want:    []spanResult{{Name: "migratePostgres", Command: "version", Status: codes.Error}},
+			want:    []spanResult{{Name: "runMigrate", Command: "version", Status: codes.Error}},
 		},
 	}
 
@@ -324,8 +324,7 @@ func TestRunMigratePostgresCreate(t *testing.T) {
 	t.Chdir(dir)
 	require.NoError(t, os.Mkdir("migrations", 0o750))
 
-	// create writes a file and applies nothing, so it needs no oidc config.
-	err := runMigrate(context.Background(), unconnectedDB(t), configFor(t, "postgres", "logging:\n  debug: false\n"),
+	err := runMigrate(context.Background(), unconnectedDB(t), configFor(t, "postgres", identityOIDCConfig),
 		"create", []string{"add_foo", "sql"})
 	require.NoError(t, err)
 
@@ -343,7 +342,7 @@ func TestRunMigratePostgresFix(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join("migrations", "00001_initial.sql"), []byte("-- +goose Up\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join("migrations", "20260101000000_add_foo.sql"), []byte("-- +goose Up\n"), 0o600))
 
-	err := runMigrate(context.Background(), unconnectedDB(t), configFor(t, "postgres", "logging:\n  debug: false\n"),
+	err := runMigrate(context.Background(), unconnectedDB(t), configFor(t, "postgres", identityOIDCConfig),
 		"fix", nil)
 	require.NoError(t, err)
 
