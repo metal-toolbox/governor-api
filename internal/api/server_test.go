@@ -140,10 +140,7 @@ func TestRoutersAuthConf(t *testing.T) {
 
 	s := &Server{Conf: &Conf{AuthConf: auths}}
 
-	alpha, beta := s.routers()
+	_, beta := s.routers()
 
-	// The v1alpha1 providers can only be set through SetAuthConf, which also
-	// builds the issuer lookup of user resolution.
-	assert.Equal(t, auths, alpha.AuthConf())
 	assert.Equal(t, auths, beta.AuthConf)
 }

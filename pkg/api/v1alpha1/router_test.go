@@ -9,7 +9,7 @@ import (
 	"github.com/metal-toolbox/governor-api/pkg/configs"
 )
 
-func TestRouterAuthConfigFor(t *testing.T) {
+func TestRouterSetAuthConf(t *testing.T) {
 	okta := configs.Auth{
 		AuthConfig: ginjwt.AuthConfig{Issuer: "https://okta", Audience: "web"},
 		Identity:   configs.IdentityConfig{Enabled: true},
@@ -31,10 +31,10 @@ func TestRouterAuthConfigFor(t *testing.T) {
 			r := &Router{}
 			r.SetAuthConf(configs.AuthConfigs{okta, oktaCLI})
 
-			got, ok := r.authConfigFor(tt.iss)
+			got, ok := r.authByIssuer[tt.iss]
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.wantOK, ok)
-			assert.Equal(t, configs.AuthConfigs{okta, oktaCLI}, r.AuthConf())
+			assert.Equal(t, configs.AuthConfigs{okta, oktaCLI}, r.authConf)
 		})
 	}
 }

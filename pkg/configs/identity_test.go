@@ -10,26 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func boolPtr(b bool) *bool { return &b }
-
-func TestIdentityConfig_AutoRegisterOrDefault(t *testing.T) {
-	tests := []struct {
-		name string
-		cfg  IdentityConfig
-		want bool
-	}{
-		{name: "unset defaults to true", cfg: IdentityConfig{}, want: true},
-		{name: "explicit true", cfg: IdentityConfig{AutoRegister: boolPtr(true)}, want: true},
-		{name: "explicit false", cfg: IdentityConfig{AutoRegister: boolPtr(false)}, want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, tt.cfg.AutoRegisterOrDefault())
-		})
-	}
-}
-
 func authFor(issuer, audience string, enabled bool) Auth {
 	return Auth{
 		AuthConfig: ginjwt.AuthConfig{Enabled: true, Issuer: issuer, Audience: audience},
@@ -113,38 +93,6 @@ func TestAuthConfigsIdentity(t *testing.T) {
 			wantPrimaryOK: true,
 			wantErr:       ErrConflictingIdentityConfig,
 		},
-		{
-			name: "same issuer with different link settings",
-			auths: []Auth{
-				{AuthConfig: ginjwt.AuthConfig{Issuer: "https://ping", Audience: "web"}, Identity: IdentityConfig{Enabled: true}},
-				{AuthConfig: ginjwt.AuthConfig{Issuer: "https://ping", Audience: "cli"}, Identity: IdentityConfig{Enabled: true, AutoLink: true}},
-			},
-			wantIssuers:   []string{"https://ping"},
-			wantPrimary:   "https://ping",
-			wantPrimaryOK: true,
-			wantErr:       ErrConflictingIdentityConfig,
-		},
-		{
-			name: "same issuer with different register settings",
-			auths: []Auth{
-				{AuthConfig: ginjwt.AuthConfig{Issuer: "https://ping", Audience: "web"}, Identity: IdentityConfig{Enabled: true}},
-				{AuthConfig: ginjwt.AuthConfig{Issuer: "https://ping", Audience: "cli"}, Identity: IdentityConfig{Enabled: true, AutoRegister: boolPtr(false)}},
-			},
-			wantIssuers:   []string{"https://ping"},
-			wantPrimary:   "https://ping",
-			wantPrimaryOK: true,
-			wantErr:       ErrConflictingIdentityConfig,
-		},
-		{
-			name: "same issuer with unset and explicit default register setting",
-			auths: []Auth{
-				{AuthConfig: ginjwt.AuthConfig{Issuer: "https://ping", Audience: "web"}, Identity: IdentityConfig{Enabled: true}},
-				{AuthConfig: ginjwt.AuthConfig{Issuer: "https://ping", Audience: "cli"}, Identity: IdentityConfig{Enabled: true, AutoRegister: boolPtr(true)}},
-			},
-			wantIssuers:   []string{"https://ping"},
-			wantPrimary:   "https://ping",
-			wantPrimaryOK: true,
-		},
 	}
 
 	for _, tt := range tests {
@@ -222,8 +170,6 @@ oidc:
     jwksuri: https://ping/jwks
     identity:
       enabled: true
-      autoLink: true
-      autoRegister: false
 `
 
 	v := viper.New()
@@ -235,15 +181,12 @@ oidc:
 	require.Len(t, auths, 4)
 
 	assert.Equal(t, IdentityConfig{}, auths[0].Identity)
-	assert.True(t, auths[0].Identity.AutoRegisterOrDefault())
 
 	assert.Equal(t, IdentityConfig{Enabled: true}, auths[1].Identity)
-	assert.True(t, auths[1].Identity.AutoRegisterOrDefault())
 
 	assert.Equal(t, IdentityConfig{}, auths[2].Identity)
 
-	assert.Equal(t, IdentityConfig{Enabled: true, AutoLink: true, AutoRegister: boolPtr(false)}, auths[3].Identity)
-	assert.False(t, auths[3].Identity.AutoRegisterOrDefault())
+	assert.Equal(t, IdentityConfig{Enabled: true}, auths[3].Identity)
 }
 
 func TestAuthConfigsByIssuer(t *testing.T) {

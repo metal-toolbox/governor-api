@@ -195,7 +195,7 @@ func (s *ExternalIDsTestSuite) TestAuditUserExternalIDAdded() {
 	s.Require().NoError(err)
 
 	event, err := AuditUserExternalIDAdded(ctx, s.db, "10000002-0000-0000-0000-000000000001", user, user,
-		ExternalID{Iss: testIdentityIssuer, ID: "sub-two"})
+		ExternalID{Issuer: testIdentityIssuer, ID: "sub-two"})
 	s.Require().NoError(err)
 
 	stored, err := models.FindAuditEvent(ctx, s.db, event.ID)
@@ -218,7 +218,7 @@ func (s *ExternalIDsTestSuite) TestAuditUserExternalIDRemoved() {
 	s.Require().NoError(err)
 
 	event, err := AuditUserExternalIDRemoved(ctx, s.db, "10000002-0000-0000-0000-000000000002", actor, user,
-		ExternalID{Iss: testIdentityIssuer, ID: "sub-one"})
+		ExternalID{Issuer: testIdentityIssuer, ID: "sub-one"})
 	s.Require().NoError(err)
 
 	stored, err := models.FindAuditEvent(ctx, s.db, event.ID)
@@ -248,7 +248,7 @@ func (s *ExternalIDsTestSuite) storedExternalIDs() map[string][]ExternalID {
 			p      ExternalID
 		)
 
-		s.Require().NoError(rows.Scan(&userID, &p.Iss, &p.ID))
+		s.Require().NoError(rows.Scan(&userID, &p.Issuer, &p.ID))
 
 		got[userID] = append(got[userID], p)
 	}
@@ -268,41 +268,41 @@ func (s *ExternalIDsTestSuite) TestReplaceUserExternalIDs() {
 	}{
 		{
 			name:        "same set changes nothing",
-			ids:         []ExternalID{{Iss: testIdentityIssuer, ID: "sub-one"}},
+			ids:         []ExternalID{{Issuer: testIdentityIssuer, ID: "sub-one"}},
 			wantAdded:   []ExternalID{},
 			wantRemoved: []ExternalID{},
 			wantStored: map[string][]ExternalID{
-				extIDUser1:   {{Iss: testIdentityIssuer, ID: "sub-one"}},
-				extIDDeleted: {{Iss: testIdentityIssuer, ID: "sub-deleted"}},
+				extIDUser1:   {{Issuer: testIdentityIssuer, ID: "sub-one"}},
+				extIDDeleted: {{Issuer: testIdentityIssuer, ID: "sub-deleted"}},
 			},
 		},
 		{
 			name:        "second issuer is added",
-			ids:         []ExternalID{{Iss: testIdentityIssuer, ID: "sub-one"}, {Iss: extIDIssuerB, ID: "sub-one-b"}},
-			wantAdded:   []ExternalID{{Iss: extIDIssuerB, ID: "sub-one-b"}},
+			ids:         []ExternalID{{Issuer: testIdentityIssuer, ID: "sub-one"}, {Issuer: extIDIssuerB, ID: "sub-one-b"}},
+			wantAdded:   []ExternalID{{Issuer: extIDIssuerB, ID: "sub-one-b"}},
 			wantRemoved: []ExternalID{},
 			wantStored: map[string][]ExternalID{
-				extIDUser1:   {{Iss: testIdentityIssuer, ID: "sub-one"}, {Iss: extIDIssuerB, ID: "sub-one-b"}},
-				extIDDeleted: {{Iss: testIdentityIssuer, ID: "sub-deleted"}},
+				extIDUser1:   {{Issuer: testIdentityIssuer, ID: "sub-one"}, {Issuer: extIDIssuerB, ID: "sub-one-b"}},
+				extIDDeleted: {{Issuer: testIdentityIssuer, ID: "sub-deleted"}},
 			},
 		},
 		{
 			name:        "new id for the same issuer replaces the old one",
-			ids:         []ExternalID{{Iss: testIdentityIssuer, ID: "sub-one-new"}},
-			wantAdded:   []ExternalID{{Iss: testIdentityIssuer, ID: "sub-one-new"}},
-			wantRemoved: []ExternalID{{Iss: testIdentityIssuer, ID: "sub-one"}},
+			ids:         []ExternalID{{Issuer: testIdentityIssuer, ID: "sub-one-new"}},
+			wantAdded:   []ExternalID{{Issuer: testIdentityIssuer, ID: "sub-one-new"}},
+			wantRemoved: []ExternalID{{Issuer: testIdentityIssuer, ID: "sub-one"}},
 			wantStored: map[string][]ExternalID{
-				extIDUser1:   {{Iss: testIdentityIssuer, ID: "sub-one-new"}},
-				extIDDeleted: {{Iss: testIdentityIssuer, ID: "sub-deleted"}},
+				extIDUser1:   {{Issuer: testIdentityIssuer, ID: "sub-one-new"}},
+				extIDDeleted: {{Issuer: testIdentityIssuer, ID: "sub-deleted"}},
 			},
 		},
 		{
 			name:        "empty set removes all",
 			ids:         []ExternalID{},
 			wantAdded:   []ExternalID{},
-			wantRemoved: []ExternalID{{Iss: testIdentityIssuer, ID: "sub-one"}},
+			wantRemoved: []ExternalID{{Issuer: testIdentityIssuer, ID: "sub-one"}},
 			wantStored: map[string][]ExternalID{
-				extIDDeleted: {{Iss: testIdentityIssuer, ID: "sub-deleted"}},
+				extIDDeleted: {{Issuer: testIdentityIssuer, ID: "sub-deleted"}},
 			},
 		},
 	}
@@ -327,7 +327,7 @@ func (s *ExternalIDsTestSuite) TestReplaceUserExternalIDsConflict() {
 	defer func() { s.NoError(tx.Rollback()) }()
 
 	_, _, err = ReplaceUserExternalIDs(context.Background(), tx, extIDUser2,
-		[]ExternalID{{Iss: testIdentityIssuer, ID: "sub-one"}})
+		[]ExternalID{{Issuer: testIdentityIssuer, ID: "sub-one"}})
 	s.ErrorIs(err, ErrExternalIDConflict)
 }
 
@@ -335,7 +335,7 @@ func (s *ExternalIDsTestSuite) TestDeleteUserExternalIDs() {
 	s.Require().NoError(DeleteUserExternalIDs(context.Background(), s.db, extIDUser1))
 
 	s.Equal(map[string][]ExternalID{
-		extIDDeleted: {{Iss: testIdentityIssuer, ID: "sub-deleted"}},
+		extIDDeleted: {{Issuer: testIdentityIssuer, ID: "sub-deleted"}},
 	}, s.storedExternalIDs())
 }
 
@@ -358,7 +358,7 @@ func (s *ExternalIDsTestSuite) TestListUserExternalIDs() {
 			name:    "users with and without records",
 			userIDs: []string{extIDUser1, extIDUser2},
 			want: map[string][]ExternalID{
-				extIDUser1: {{Iss: testIdentityIssuer, ID: "sub-one"}, {Iss: extIDIssuerB, ID: "sub-one-b"}},
+				extIDUser1: {{Issuer: testIdentityIssuer, ID: "sub-one"}, {Issuer: extIDIssuerB, ID: "sub-one-b"}},
 				extIDUser2: {},
 			},
 		},
@@ -437,7 +437,7 @@ func (s *ExternalIDsTestSuite) TestWhereUserHasExternalID() {
 }
 
 func TestPrimaryExternalID(t *testing.T) {
-	pairs := []ExternalID{{Iss: extIDIssuerB, ID: "sub-b"}, {Iss: testIdentityIssuer, ID: "sub-a"}}
+	pairs := []ExternalID{{Issuer: extIDIssuerB, ID: "sub-b"}, {Issuer: testIdentityIssuer, ID: "sub-a"}}
 
 	tests := []struct {
 		name    string
@@ -462,7 +462,7 @@ func TestExternalIDsSuite(t *testing.T) {
 }
 
 func TestExternalIDJSON(t *testing.T) {
-	b, err := json.Marshal(ExternalID{Iss: "https://idp.example.com", ID: "sub"})
+	b, err := json.Marshal(ExternalID{Issuer: "https://idp.example.com", ID: "sub"})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"iss":"https://idp.example.com","id":"sub"}`, string(b))
 }

@@ -207,12 +207,12 @@ func (s *ResolveUserTestSuite) router(reg *prometheus.Registry, oktaIdentity, pi
 	s.logs = logs
 
 	r := &Router{
-		AdminGroups:    []string{"governor-admin"},
-		AuditMW:        ginaudit.NewJSONMiddleware("governor-api", io.Discard),
-		DB:             sqlx.NewDb(s.db, "postgres"),
-		EventBus:       eventbus.NewClient(eventbus.WithNATSConn(s.conn)),
-		Logger:         zap.New(core),
-		UserResolution: m,
+		AdminGroups:           []string{"governor-admin"},
+		AuditMW:               ginaudit.NewJSONMiddleware("governor-api", io.Discard),
+		DB:                    sqlx.NewDb(s.db, "postgres"),
+		EventBus:              eventbus.NewClient(eventbus.WithNATSConn(s.conn)),
+		Logger:                zap.New(core),
+		UserResolutionMetrics: m,
 	}
 	r.SetAuthConf(configs.AuthConfigs{
 		{AuthConfig: ginjwt.AuthConfig{Issuer: s.okta.srv.URL}, Identity: oktaIdentity},
@@ -447,14 +447,8 @@ func (s *ResolveUserTestSuite) resolveSpanStatus() codes.Code {
 	return codes.Unset
 }
 
-func boolPtr(b bool) *bool { return &b }
-
 func (s *ResolveUserTestSuite) TestUserAuthRequired() {
 	enabled := configs.IdentityConfig{Enabled: true}
-	noRegister := configs.IdentityConfig{Enabled: true, AutoRegister: boolPtr(false)}
-	link := configs.IdentityConfig{Enabled: true, AutoLink: true}
-	linkOnly := configs.IdentityConfig{Enabled: true, AutoLink: true, AutoRegister: boolPtr(false)}
-	linkNotEnabled := configs.IdentityConfig{AutoLink: true}
 	off := configs.IdentityConfig{}
 
 	type userInfo struct {
@@ -533,33 +527,6 @@ func (s *ResolveUserTestSuite) TestUserAuthRequired() {
 			wantOutcome:  func() map[string]float64 { return map[string]float64{s.okta.srv.URL + " rejected_unregistered": 1} },
 		},
 		{
-			name:   "auto-register off",
-			okta:   noRegister,
-			ping:   off,
-			issuer: func() *stubOIDC { return s.okta },
-			claims: func() claims { return claims{s.okta.srv.URL, "new-sub", "new@example.com"} },
-			userInfo: userInfo{
-				status: http.StatusOK, name: "New User", email: "new@example.com", sub: "new-sub",
-			},
-			want:        resolveResult{Status: http.StatusUnauthorized, Error: "user not registered"},
-			wantAudit:   map[string]int{},
-			wantOutcome: func() map[string]float64 { return map[string]float64{s.okta.srv.URL + " rejected_unregistered": 1} },
-		},
-		{
-			name:   "email of an existing user with linking off",
-			okta:   enabled,
-			ping:   enabled,
-			issuer: func() *stubOIDC { return s.ping },
-			claims: func() claims { return claims{s.ping.srv.URL, "ping-sub", "okta@example.com"} },
-			userInfo: userInfo{
-				status: http.StatusOK, name: "Okta User", email: "okta@example.com", sub: "ping-sub",
-			},
-			want:        resolveResult{Status: http.StatusConflict, Error: "a user with this email exists; linking is disabled for this issuer"},
-			wantAudit:   map[string]int{},
-			wantOutcome: func() map[string]float64 { return map[string]float64{s.ping.srv.URL + " rejected_conflict": 1} },
-			wantLog:     []logSummary{{Level: zapcore.WarnLevel, Provider: "ping", Outcome: "rejected_conflict", AuditID: resolveAuditID, User: "", TraceIDSet: true}},
-		},
-		{
 			name:   "email of a suspended user",
 			okta:   enabled,
 			ping:   off,
@@ -568,7 +535,7 @@ func (s *ResolveUserTestSuite) TestUserAuthRequired() {
 			userInfo: userInfo{
 				status: http.StatusOK, name: "Suspended User", email: "suspended@example.com", sub: "suspended-sub",
 			},
-			want:        resolveResult{Status: http.StatusConflict, Error: "a user with this email exists; linking is disabled for this issuer"},
+			want:        resolveResult{Status: http.StatusConflict, Error: "a user with this email exists and cannot be linked"},
 			wantAudit:   map[string]int{},
 			wantOutcome: func() map[string]float64 { return map[string]float64{s.okta.srv.URL + " rejected_conflict": 1} },
 			wantLog:     []logSummary{{Level: zapcore.WarnLevel, Provider: "okta", Outcome: "rejected_conflict", AuditID: resolveAuditID, User: "", TraceIDSet: true}},
@@ -576,7 +543,7 @@ func (s *ResolveUserTestSuite) TestUserAuthRequired() {
 		{
 			name:   "ping sign-in links the okta user with the same email",
 			okta:   enabled,
-			ping:   link,
+			ping:   enabled,
 			issuer: func() *stubOIDC { return s.ping },
 			claims: func() claims { return claims{s.ping.srv.URL, "ping-sub", "okta@example.com"} },
 			userInfo: userInfo{
@@ -592,7 +559,7 @@ func (s *ResolveUserTestSuite) TestUserAuthRequired() {
 		{
 			name:   "email match ignores case",
 			okta:   enabled,
-			ping:   linkOnly,
+			ping:   enabled,
 			issuer: func() *stubOIDC { return s.ping },
 			claims: func() claims { return claims{s.ping.srv.URL, "ping-sub", "OKTA@Example.com"} },
 			userInfo: userInfo{
@@ -607,7 +574,7 @@ func (s *ResolveUserTestSuite) TestUserAuthRequired() {
 		},
 		{
 			name:   "user already linked to another identity for the issuer",
-			okta:   link,
+			okta:   enabled,
 			ping:   off,
 			issuer: func() *stubOIDC { return s.okta },
 			claims: func() claims { return claims{s.okta.srv.URL, "okta-sub-2", "okta@example.com"} },
@@ -622,21 +589,21 @@ func (s *ResolveUserTestSuite) TestUserAuthRequired() {
 		{
 			name:   "suspended user is not linked",
 			okta:   enabled,
-			ping:   link,
+			ping:   enabled,
 			issuer: func() *stubOIDC { return s.ping },
 			claims: func() claims { return claims{s.ping.srv.URL, "ping-sub", "suspended@example.com"} },
 			userInfo: userInfo{
 				status: http.StatusOK, name: "Suspended User", email: "suspended@example.com", sub: "ping-sub",
 			},
-			want:        resolveResult{Status: http.StatusConflict, Error: "a user with this email exists; linking is disabled for this issuer"},
+			want:        resolveResult{Status: http.StatusConflict, Error: "a user with this email exists and cannot be linked"},
 			wantAudit:   map[string]int{},
 			wantOutcome: func() map[string]float64 { return map[string]float64{s.ping.srv.URL + " rejected_conflict": 1} },
 			wantLog:     []logSummary{{Level: zapcore.WarnLevel, Provider: "ping", Outcome: "rejected_conflict", AuditID: resolveAuditID, User: "", TraceIDSet: true}},
 		},
 		{
-			name:   "linking on finds no user and registers one",
+			name:   "unknown email through a second provider registers a user",
 			okta:   enabled,
-			ping:   link,
+			ping:   enabled,
 			issuer: func() *stubOIDC { return s.ping },
 			claims: func() claims { return claims{s.ping.srv.URL, "ping-new", "ping-new@example.com"} },
 			userInfo: userInfo{
@@ -650,49 +617,7 @@ func (s *ResolveUserTestSuite) TestUserAuthRequired() {
 			wantLog:      []logSummary{{Level: zapcore.InfoLevel, Provider: "ping", Outcome: "registered", AuditID: resolveAuditID, User: "new user", TraceIDSet: true}},
 		},
 		{
-			name:   "linking on and registration off finds no user",
-			okta:   enabled,
-			ping:   linkOnly,
-			issuer: func() *stubOIDC { return s.ping },
-			claims: func() claims { return claims{s.ping.srv.URL, "ping-new", "ping-new@example.com"} },
-			userInfo: userInfo{
-				status: http.StatusOK, name: "Ping User", email: "ping-new@example.com", sub: "ping-new",
-			},
-			want:        resolveResult{Status: http.StatusUnauthorized, Error: "user not registered"},
-			wantAudit:   map[string]int{},
-			wantOutcome: func() map[string]float64 { return map[string]float64{s.ping.srv.URL + " rejected_unregistered": 1} },
-		},
-		{
-			name:   "linking set on a provider without identity enabled",
-			okta:   enabled,
-			ping:   linkNotEnabled,
-			issuer: func() *stubOIDC { return s.ping },
-			claims: func() claims { return claims{s.ping.srv.URL, "ping-sub", "okta@example.com"} },
-			userInfo: userInfo{
-				status: http.StatusOK, name: "Okta User", email: "okta@example.com", sub: "ping-sub",
-			},
-			want:        resolveResult{Status: http.StatusUnauthorized, Error: "user not registered"},
-			wantAudit:   map[string]int{},
-			wantOutcome: func() map[string]float64 { return map[string]float64{s.ping.srv.URL + " rejected_unregistered": 1} },
-		},
-		{
-			name:   "email of a soft-deleted user with linking on registers a new user",
-			okta:   enabled,
-			ping:   link,
-			issuer: func() *stubOIDC { return s.ping },
-			claims: func() claims { return claims{s.ping.srv.URL, "ping-deleted", "deleted@example.com"} },
-			userInfo: userInfo{
-				status: http.StatusOK, name: "Deleted User", email: "deleted@example.com", sub: "ping-deleted",
-			},
-			want:         resolveResult{Status: http.StatusOK, Email: "deleted@example.com"},
-			wantLinkedTo: "deleted@example.com",
-			wantAudit:    map[string]int{"user.created": 1, "user.external_id.added": 1},
-			wantEvent:    events.GovernorEventCreate,
-			wantOutcome:  func() map[string]float64 { return map[string]float64{s.ping.srv.URL + " registered": 1} },
-			wantLog:      []logSummary{{Level: zapcore.InfoLevel, Provider: "ping", Outcome: "registered", AuditID: resolveAuditID, User: "new user", TraceIDSet: true}},
-		},
-		{
-			name:   "email of a soft-deleted user with linking off registers a new user",
+			name:   "email of a soft-deleted user registers a new user",
 			okta:   enabled,
 			ping:   enabled,
 			issuer: func() *stubOIDC { return s.ping },
@@ -887,7 +812,7 @@ func (s *ResolveUserTestSuite) TestWorkloadTokenSkipsUserResolution() {
 			s.reset()
 
 			reg := prometheus.NewRegistry()
-			r := s.router(reg, configs.IdentityConfig{Enabled: true, AutoLink: true}, configs.IdentityConfig{})
+			r := s.router(reg, configs.IdentityConfig{Enabled: true}, configs.IdentityConfig{})
 			s.okta.respond(http.StatusOK, "Workload", "workload@example.com", "workload-sub")
 
 			spansBefore := len(s.spans.Ended())
@@ -955,7 +880,7 @@ func (s *ResolveUserTestSuite) TestConcurrentFirstLink() {
 	s.reset()
 
 	reg := prometheus.NewRegistry()
-	r := s.router(reg, configs.IdentityConfig{Enabled: true}, configs.IdentityConfig{Enabled: true, AutoLink: true})
+	r := s.router(reg, configs.IdentityConfig{Enabled: true}, configs.IdentityConfig{Enabled: true})
 	s.ping.respond(http.StatusOK, "Okta User", "okta@example.com", "ping-sub")
 
 	ctx := context.Background()
@@ -997,7 +922,7 @@ func (s *ResolveUserTestSuite) TestConcurrentFirstLinkRequests() {
 	s.reset()
 
 	reg := prometheus.NewRegistry()
-	r := s.router(reg, configs.IdentityConfig{Enabled: true}, configs.IdentityConfig{Enabled: true, AutoLink: true})
+	r := s.router(reg, configs.IdentityConfig{Enabled: true}, configs.IdentityConfig{Enabled: true})
 	s.ping.respond(http.StatusOK, "Okta User", "okta@example.com", "ping-sub")
 
 	ctx := context.Background()
@@ -1141,7 +1066,7 @@ func (s *ResolveUserTestSuite) TestPublishFailureAfterCommit() {
 		},
 		{
 			name:      "link",
-			ping:      configs.IdentityConfig{Enabled: true, AutoLink: true},
+			ping:      configs.IdentityConfig{Enabled: true},
 			claims:    claims{user: "ping-sub", subject: "okta@example.com"},
 			wantError: "failed to publish user UPDATE event, downstream changes may be delayed nats down",
 			wantEmail: "okta@example.com",

@@ -38,12 +38,15 @@ type Router struct {
 	// identity.enabled, or "" when there is none. The deprecated external_id
 	// field of a user is the user's identity at this issuer.
 	PrimaryIdentityIssuer string
-	// UserResolution records how signed-in users are resolved. nil records nothing.
-	UserResolution *metrics.UserResolution
+	// UserResolutionMetrics records how signed-in users are resolved. nil records nothing.
+	UserResolutionMetrics *metrics.UserResolution
 
 	// authConf and authByIssuer, the same providers keyed by issuer, are set
 	// together by SetAuthConf only. Both hold copies, so they agree even when a
-	// caller changes its slice later.
+	// caller changes its slice later. For an issuer with several entries,
+	// authByIssuer holds the first; configs.AuthConfigs.Validate rejects at
+	// startup any config whose entries for one issuer have different identity
+	// settings, so that entry stands for all of them.
 	authConf     configs.AuthConfigs
 	authByIssuer map[string]configs.Auth
 }
@@ -52,11 +55,6 @@ type Router struct {
 func (r *Router) SetAuthConf(auths configs.AuthConfigs) {
 	r.authConf = slices.Clone(auths)
 	r.authByIssuer = r.authConf.ByIssuer()
-}
-
-// AuthConf returns a copy of the oidc providers set by SetAuthConf.
-func (r *Router) AuthConf() configs.AuthConfigs {
-	return slices.Clone(r.authConf)
 }
 
 // Routes sets up protected routes and sets the scopes for said routes

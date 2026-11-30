@@ -157,7 +157,6 @@ func (r *Router) listUsers(c *gin.Context) {
 		resp[i] = r.newUserResponse(u, externalIDs[u.ID])
 	}
 
-	setExternalIDDeprecation(c)
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -227,7 +226,6 @@ func (r *Router) getUser(c *gin.Context) {
 	resp.MembershipRequests = requests
 	resp.NotificationPreferences = notificationPreferences
 
-	setExternalIDDeprecation(c)
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -381,8 +379,6 @@ func (r *Router) createUser(c *gin.Context) {
 		return
 	}
 
-	setExternalIDDeprecation(c)
-
 	// only publish events for active users
 	if !isActiveUser(user) {
 		c.JSON(http.StatusAccepted, resp)
@@ -411,7 +407,7 @@ func addUserExternalIDs(c *gin.Context, tx *sql.Tx, user *models.User, pairs []d
 	ctx := c.Request.Context()
 
 	for _, p := range pairs {
-		if _, err := dbtools.AddUserExternalID(ctx, tx, user.ID, p.Iss, p.ID); err != nil {
+		if _, err := dbtools.AddUserExternalID(ctx, tx, user.ID, p.Issuer, p.ID); err != nil {
 			if errors.Is(err, dbtools.ErrExternalIDConflict) {
 				rollbackAndSendError(c, tx, http.StatusConflict, "external id already linked to another user")
 				return nil, false
@@ -598,8 +594,6 @@ func (r *Router) updateUser(c *gin.Context) {
 
 		return
 	}
-
-	setExternalIDDeprecation(c)
 
 	if !updateFields && !changedExternalIDs {
 		c.JSON(http.StatusAccepted, resp)
@@ -864,8 +858,6 @@ func (r *Router) deleteUser(c *gin.Context) {
 
 		return
 	}
-
-	setExternalIDDeprecation(c)
 
 	// only publish events for active users
 	if !isActiveUser(user) {

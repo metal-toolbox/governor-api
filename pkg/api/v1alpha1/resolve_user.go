@@ -52,16 +52,6 @@ type provisioned struct {
 	action  string
 }
 
-// authConfigFor returns the first configured provider whose issuer is iss.
-// configs.AuthConfigs.Validate rejects at startup any config whose
-// entries for one issuer have different identity settings, so the first entry
-// stands for all of them.
-func (r *Router) authConfigFor(iss string) (configs.Auth, bool) {
-	ac, ok := r.authByIssuer[iss]
-
-	return ac, ok
-}
-
 // resolveUser returns the governor user of the signed-in caller, found by the
 // verified issuer and the username claim of the token. mods apply to the users
 // query. A token from a provider without identity.enabled resolves to no user.
@@ -87,7 +77,7 @@ func (r *Router) resolveUser(c *gin.Context, autoProvision bool, mods ...qm.Quer
 
 	span.SetAttributes(attribute.String("iss", iss))
 
-	ac, ok := r.authConfigFor(iss)
+	ac, ok := r.authByIssuer[iss]
 	if !ok {
 		sendError(c, http.StatusUnauthorized, "unknown issuer")
 		return nil, false
@@ -95,7 +85,7 @@ func (r *Router) resolveUser(c *gin.Context, autoProvision bool, mods ...qm.Quer
 
 	observe := func(o metrics.Outcome) {
 		span.SetAttributes(attribute.String("outcome", string(o)))
-		r.UserResolution.Observe(iss, o, time.Since(start))
+		r.UserResolutionMetrics.Observe(iss, o, time.Since(start))
 	}
 
 	// identity.enabled is the switch for a provider's sign-ins: without it, no
@@ -125,15 +115,6 @@ func (r *Router) resolveUser(c *gin.Context, autoProvision bool, mods ...qm.Quer
 	if !autoProvision {
 		observe(metrics.OutcomeRejectedUnregistered)
 		sendError(c, http.StatusUnauthorized, "user not found")
-
-		return nil, false
-	}
-
-	// No provider setting lets this sign-in create or link a user, so the
-	// userinfo call is skipped.
-	if !shouldProvision(ac.Identity) {
-		observe(metrics.OutcomeRejectedUnregistered)
-		sendError(c, http.StatusUnauthorized, "user not registered")
 
 		return nil, false
 	}
@@ -207,7 +188,7 @@ func (r *Router) handleProvisionError(
 	ctx context.Context, c *gin.Context, span trace.Span, observe func(metrics.Outcome),
 	iss, sub string, err error, mods []qm.QueryMod,
 ) (*models.User, bool) {
-	if errors.Is(err, errEmailExists) || errors.Is(err, dbtools.ErrExternalIDConflict) {
+	if errors.Is(err, ErrEmailExists) || errors.Is(err, dbtools.ErrExternalIDConflict) {
 		user, lookupErr := dbtools.FindUserByExternalID(ctx, r.DB, iss, sub, mods...)
 		if lookupErr == nil {
 			observe(metrics.OutcomeHit)
@@ -226,17 +207,14 @@ func (r *Router) handleProvisionError(
 	span.SetStatus(codes.Error, err.Error())
 
 	switch {
-	case errors.Is(err, errEmailExists):
+	case errors.Is(err, ErrEmailExists):
 		observe(metrics.OutcomeRejectedConflict)
 		r.logResolution(c, span, zap.WarnLevel, iss, "", metrics.OutcomeRejectedConflict)
-		sendError(c, http.StatusConflict, "a user with this email exists; linking is disabled for this issuer")
-	case errors.Is(err, errLinkedToOtherIdentity):
+		sendError(c, http.StatusConflict, "a user with this email exists and cannot be linked")
+	case errors.Is(err, ErrLinkedToOtherIdentity):
 		observe(metrics.OutcomeRejectedConflict)
 		r.logResolution(c, span, zap.WarnLevel, iss, "", metrics.OutcomeRejectedConflict)
 		sendError(c, http.StatusConflict, "user already linked to a different identity for this issuer")
-	case errors.Is(err, errNotRegistered):
-		observe(metrics.OutcomeRejectedUnregistered)
-		sendError(c, http.StatusUnauthorized, "user not registered")
 	case dbtools.IsTimeout(err):
 		observe(metrics.OutcomeError)
 		sendError(c, http.StatusInternalServerError, "error getting user: timeout")
@@ -246,24 +224,6 @@ func (r *Router) handleProvisionError(
 	}
 
 	return nil, false
-}
-
-// shouldProvision reports whether the resolver tries to link or create a user
-// for an unknown sign-in through a provider with the identity settings id.
-func shouldProvision(id configs.IdentityConfig) bool {
-	return shouldLink(id) || shouldRegister(id)
-}
-
-// shouldLink reports whether the resolver tries to link an unknown sign-in by
-// email to an existing user.
-func shouldLink(id configs.IdentityConfig) bool {
-	return id.Enabled && id.AutoLink
-}
-
-// shouldRegister reports whether the resolver creates a user for an unknown
-// sign-in that it did not link.
-func shouldRegister(id configs.IdentityConfig) bool {
-	return id.Enabled && id.AutoRegisterOrDefault()
 }
 
 // verifiedUserInfo fetches the OIDC userinfo of the bearer token and checks it
@@ -309,11 +269,11 @@ func (r *Router) verifiedUserInfo(ctx context.Context, c *gin.Context, sub strin
 
 // provisionUser links an unknown sign-in through provider to the user
 // with the same email, or creates a user for it, with its (issuer, sub) record
-// and audit rows, in one transaction. It returns errEmailExists when a user
-// that may not be linked already has the email, errLinkedToOtherIdentity when
-// that user has another identity at the issuer, errNotRegistered when nothing
-// was linked and the provider may not create users, and an error matching
-// dbtools.ErrExternalIDConflict when the identity was recorded concurrently.
+// and audit rows, in one transaction. It returns ErrEmailExists when a user
+// that may not be linked, such as a suspended one, already has the email,
+// ErrLinkedToOtherIdentity when the linked user has another identity at the
+// issuer, and an error matching dbtools.ErrExternalIDConflict when the
+// identity was recorded concurrently.
 func (r *Router) provisionUser(
 	ctx context.Context, auditID string, provider configs.Auth, sub string, userInfo *auth.OIDCUserInfo,
 ) (*provisioned, error) {
@@ -329,8 +289,13 @@ func (r *Router) provisionUser(
 		return nil, err
 	}
 
-	// Rollback after a successful Commit returns sql.ErrTxDone and changes nothing.
-	defer func() { _ = tx.Rollback() }()
+	// Rollback after a successful Commit, or after ctx ended the transaction,
+	// returns sql.ErrTxDone and changes nothing.
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			r.Logger.Error("error rolling back first sign-in transaction", zap.Error(err))
+		}
+	}()
 
 	for _, stmt := range []string{setLockTimeout, setStatementTimeout} {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
@@ -338,25 +303,14 @@ func (r *Router) provisionUser(
 		}
 	}
 
-	pair := dbtools.ExternalID{Iss: provider.Issuer, ID: sub}
+	pair := dbtools.ExternalID{Issuer: provider.Issuer, ID: sub}
 
-	var (
-		p      *provisioned
-		linked bool
-	)
-
-	if shouldLink(provider.Identity) {
-		p, linked, err = linkUser(ctx, tx, auditID, pair, userInfo.Email)
-		if err != nil {
-			return nil, err
-		}
+	p, linked, err := linkUser(ctx, tx, auditID, pair, userInfo.Email)
+	if err != nil {
+		return nil, err
 	}
 
 	if !linked {
-		if !shouldRegister(provider.Identity) {
-			return nil, errNotRegistered
-		}
-
 		p, err = registerUser(ctx, tx, auditID, pair, userInfo)
 		if err != nil {
 			return nil, err
@@ -370,8 +324,8 @@ func (r *Router) provisionUser(
 	return p, nil
 }
 
-// linkUser adds the identity pair to the active user whose email equals email,
-// ignoring case. found is false when there is no such user. The user row
+// linkUser adds the identity pair to the non-suspended user whose email equals
+// email, ignoring case. found is false when there is no such user. The user row
 // stays locked until the transaction ends, so a concurrent first sign-in of
 // the same identity waits here and then sees the committed record.
 func linkUser(
@@ -392,19 +346,19 @@ func linkUser(
 
 	existing, err := models.UserExternalIds(
 		models.UserExternalIDWhere.UserID.EQ(user.ID),
-		models.UserExternalIDWhere.Iss.EQ(pair.Iss),
+		models.UserExternalIDWhere.Iss.EQ(pair.Issuer),
 	).One(ctx, tx)
 
 	switch {
 	case err == nil && existing.ExternalID == pair.ID:
 		return &provisioned{user: user, outcome: metrics.OutcomeHit}, true, nil
 	case err == nil:
-		return nil, true, errLinkedToOtherIdentity
+		return nil, true, ErrLinkedToOtherIdentity
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, true, err
 	}
 
-	if _, err := dbtools.AddUserExternalID(ctx, tx, user.ID, pair.Iss, pair.ID); err != nil {
+	if _, err := dbtools.AddUserExternalID(ctx, tx, user.ID, pair.Issuer, pair.ID); err != nil {
 		return nil, true, err
 	}
 
@@ -433,13 +387,13 @@ func registerUser(
 
 	if err := newUser.Insert(ctx, tx, boil.Infer()); err != nil {
 		if _, ok := dbtools.UniqueViolation(err); ok {
-			return nil, errEmailExists
+			return nil, ErrEmailExists
 		}
 
 		return nil, err
 	}
 
-	if _, err := dbtools.AddUserExternalID(ctx, tx, newUser.ID, pair.Iss, pair.ID); err != nil {
+	if _, err := dbtools.AddUserExternalID(ctx, tx, newUser.ID, pair.Issuer, pair.ID); err != nil {
 		return nil, err
 	}
 

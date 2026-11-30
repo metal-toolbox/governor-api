@@ -14,7 +14,6 @@ import (
 
 	"github.com/metal-toolbox/governor-api/internal/dbtools"
 	models "github.com/metal-toolbox/governor-api/internal/models/psql"
-	apitypes "github.com/metal-toolbox/governor-api/pkg/api/types"
 )
 
 const (
@@ -33,13 +32,13 @@ const (
 func (r *Router) requestedExternalIDs(req *UserReq) (pairs []dbtools.ExternalID, ok bool, err error) {
 	switch {
 	case req.ExternalID != "" && req.ExternalIDs != nil:
-		return nil, false, errBothExternalIDFields
+		return nil, false, ErrBothExternalIDFields
 	case req.ExternalID != "":
 		if r.PrimaryIdentityIssuer == "" {
-			return nil, false, errNoPrimaryIdentityIssuer
+			return nil, false, ErrNoPrimaryIdentityIssuer
 		}
 
-		pairs = []dbtools.ExternalID{{Iss: r.PrimaryIdentityIssuer, ID: req.ExternalID}}
+		pairs = []dbtools.ExternalID{{Issuer: r.PrimaryIdentityIssuer, ID: req.ExternalID}}
 	case req.ExternalIDs != nil:
 		pairs = *req.ExternalIDs
 	default:
@@ -53,7 +52,7 @@ func (r *Router) requestedExternalIDs(req *UserReq) (pairs []dbtools.ExternalID,
 	return pairs, true, nil
 }
 
-// checkIdentityIssuers returns an error matching errInvalidExternalIDs when a
+// checkIdentityIssuers returns an error matching ErrInvalidExternalIDs when a
 // pair in pairs is at an issuer without identity.enabled and is not one of
 // current, the user's stored records. A record at such an issuer can never
 // sign in, so it cannot be added or changed, but an unchanged one may be sent
@@ -62,11 +61,11 @@ func (r *Router) checkIdentityIssuers(pairs, current []dbtools.ExternalID) error
 	identityIssuers := r.authConf.IdentityIssuers()
 
 	for _, p := range pairs {
-		if slices.Contains(identityIssuers, p.Iss) || slices.Contains(current, p) {
+		if slices.Contains(identityIssuers, p.Issuer) || slices.Contains(current, p) {
 			continue
 		}
 
-		return fmt.Errorf("%w: iss %s has no oidc provider with identity.enabled", errInvalidExternalIDs, p.Iss)
+		return fmt.Errorf("%w: iss %s has no oidc provider with identity.enabled", ErrInvalidExternalIDs, p.Issuer)
 	}
 
 	return nil
@@ -86,41 +85,41 @@ func (r *Router) allConfiguredIssuers(issuers []string) bool {
 	return true
 }
 
-// validateExternalIDs returns an error matching errInvalidExternalIDs when
+// validateExternalIDs returns an error matching ErrInvalidExternalIDs when
 // pairs has more than maxUserExternalIDs entries, an issuer twice, or an entry
 // whose issuer is not one of issuers or whose ID is not a valid external ID.
 func validateExternalIDs(pairs []dbtools.ExternalID, issuers []string) error {
 	if len(pairs) > maxUserExternalIDs {
-		return fmt.Errorf("%w: at most %d entries are allowed", errInvalidExternalIDs, maxUserExternalIDs)
+		return fmt.Errorf("%w: at most %d entries are allowed", ErrInvalidExternalIDs, maxUserExternalIDs)
 	}
 
 	seen := make(map[string]struct{}, len(pairs))
 
 	for _, p := range pairs {
-		if utf8.RuneCountInString(p.Iss) > maxIssuerLength {
-			return fmt.Errorf("%w: iss is longer than %d characters", errInvalidExternalIDs, maxIssuerLength)
+		if utf8.RuneCountInString(p.Issuer) > maxIssuerLength {
+			return fmt.Errorf("%w: iss is longer than %d characters", ErrInvalidExternalIDs, maxIssuerLength)
 		}
 
-		if u, err := url.Parse(p.Iss); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("%w: iss %s is not an absolute http or https URL", errInvalidExternalIDs, p.Iss)
+		if u, err := url.Parse(p.Issuer); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("%w: iss %s is not an absolute http or https URL", ErrInvalidExternalIDs, p.Issuer)
 		}
 
-		if !slices.Contains(issuers, p.Iss) {
-			return fmt.Errorf("%w: iss %s is not a configured issuer", errInvalidExternalIDs, p.Iss)
+		if !slices.Contains(issuers, p.Issuer) {
+			return fmt.Errorf("%w: iss %s is not a configured issuer", ErrInvalidExternalIDs, p.Issuer)
 		}
 
-		if _, ok := seen[p.Iss]; ok {
-			return fmt.Errorf("%w: iss %s appears more than once", errInvalidExternalIDs, p.Iss)
+		if _, ok := seen[p.Issuer]; ok {
+			return fmt.Errorf("%w: iss %s appears more than once", ErrInvalidExternalIDs, p.Issuer)
 		}
 
-		seen[p.Iss] = struct{}{}
+		seen[p.Issuer] = struct{}{}
 
 		if n := utf8.RuneCountInString(p.ID); n == 0 || n > maxExternalIDLength {
-			return fmt.Errorf("%w: id for iss %s must be 1 to %d characters", errInvalidExternalIDs, p.Iss, maxExternalIDLength)
+			return fmt.Errorf("%w: id for iss %s must be 1 to %d characters", ErrInvalidExternalIDs, p.Issuer, maxExternalIDLength)
 		}
 
 		if strings.TrimSpace(p.ID) != p.ID {
-			return fmt.Errorf("%w: id for iss %s has leading or trailing spaces", errInvalidExternalIDs, p.Iss)
+			return fmt.Errorf("%w: id for iss %s has leading or trailing spaces", ErrInvalidExternalIDs, p.Issuer)
 		}
 	}
 
@@ -132,7 +131,7 @@ func upsertExternalID(current []dbtools.ExternalID, p dbtools.ExternalID) []dbto
 	out := make([]dbtools.ExternalID, 0, len(current)+1)
 
 	for _, c := range current {
-		if c.Iss != p.Iss {
+		if c.Issuer != p.Issuer {
 			out = append(out, c)
 		}
 	}
@@ -190,13 +189,6 @@ func (r *Router) newUserResponse(u *models.User, pairs []dbtools.ExternalID) *Us
 		ExternalIDs: pairs,
 		ExternalID:  dbtools.PrimaryExternalID(pairs, r.PrimaryIdentityIssuer),
 	}
-}
-
-// setExternalIDDeprecation marks a response that carries the deprecated
-// external_id field.
-func setExternalIDDeprecation(c *gin.Context) {
-	c.Header("Deprecation", "true")
-	c.Header("Link", apitypes.ExternalIDDeprecationLink)
 }
 
 // rollbackAndSendError rolls tx back and sends msg with code, adding the

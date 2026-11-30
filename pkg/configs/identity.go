@@ -9,23 +9,10 @@ import (
 type IdentityConfig struct {
 	// Enabled marks a provider whose tokens identify governor users. At least one
 	// provider must set it. The first enabled provider in the oidc list is the
-	// primary identity provider. Default false.
+	// primary identity provider. On the first sign-in of an unknown (issuer,
+	// external ID), governor links it to the active or pending user with the
+	// same email, or creates a user when none matches. Default false.
 	Enabled bool `mapstructure:"enabled"`
-	// AutoLink links an unknown (issuer, external ID) to the existing active user
-	// whose email equals the OIDC userinfo email. Used only when Enabled. Default false.
-	AutoLink bool `mapstructure:"autoLink"`
-	// AutoRegister creates a user for an unknown sign-in that matches no user.
-	// Used only when Enabled. nil means true: an unknown sign-in creates a user.
-	AutoRegister *bool `mapstructure:"autoRegister"`
-}
-
-// AutoRegisterOrDefault returns AutoRegister, or true when it is unset.
-func (i IdentityConfig) AutoRegisterOrDefault() bool {
-	if i.AutoRegister == nil {
-		return true
-	}
-
-	return *i.AutoRegister
 }
 
 // IdentityIssuers returns the issuers of every provider with Identity.Enabled,
@@ -83,32 +70,20 @@ func (auths AuthConfigs) PrimaryIdentityIssuer() (issuer string, ok bool) {
 	return issuers[0], true
 }
 
-// identitySettings is the effective identity behaviour of a provider, with
-// AutoRegister resolved to its default.
-type identitySettings struct {
-	enabled, autoLink, autoRegister bool
-}
-
-func settingsOf(i IdentityConfig) identitySettings {
-	return identitySettings{enabled: i.Enabled, autoLink: i.AutoLink, autoRegister: i.AutoRegisterOrDefault()}
-}
-
 // validateIssuerIdentity returns ErrConflictingIdentityConfig, with the
 // issuer, when two providers with the same issuer have different identity
 // settings.
 func validateIssuerIdentity(auths AuthConfigs) error {
-	first := make(map[string]identitySettings, len(auths))
+	first := make(map[string]IdentityConfig, len(auths))
 
 	for _, a := range auths {
-		got := settingsOf(a.Identity)
-
 		want, seen := first[a.Issuer]
 		if !seen {
-			first[a.Issuer] = got
+			first[a.Issuer] = a.Identity
 			continue
 		}
 
-		if got != want {
+		if a.Identity != want {
 			return fmt.Errorf("%w (issuer: %s)", ErrConflictingIdentityConfig, a.Issuer)
 		}
 	}

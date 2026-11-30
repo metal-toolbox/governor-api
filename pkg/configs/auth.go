@@ -22,8 +22,9 @@ func (a *Auth) Validate() error {
 	return a.Cedar.Validate()
 }
 
-// AuthConfigs is the list of configured OIDC providers, in config order. A
-// plain []Auth converts to it implicitly.
+// AuthConfigs is the list of configured OIDC providers, in config order.
+// GetAuthFromFlags returns it directly; a plain []Auth converts to it
+// implicitly.
 type AuthConfigs []Auth
 
 // Issuers returns the issuer of every provider, in config order. Providers
@@ -63,7 +64,7 @@ func (auths AuthConfigs) ByIssuer() map[string]Auth {
 // validation, then augments each returned provider with its (optional) Cedar
 // and identity blocks matched by issuer and audience. It assumes
 // RegisterViperOIDCFlags was called beforehand.
-func GetAuthFromFlags(v *viper.Viper) ([]Auth, error) {
+func GetAuthFromFlags(v *viper.Viper) (AuthConfigs, error) {
 	authcfgs, err := ginjwt.GetAuthConfigsFromFlags(v)
 	if err != nil {
 		return nil, err
@@ -96,7 +97,7 @@ func GetAuthFromFlags(v *viper.Viper) ([]Auth, error) {
 		rawByKey[authKey{r.Issuer, r.Audience}] = r
 	}
 
-	auths := make([]Auth, 0, len(authcfgs))
+	auths := make(AuthConfigs, 0, len(authcfgs))
 
 	for _, cfg := range authcfgs {
 		r := rawByKey[authKey{cfg.Issuer, cfg.Audience}]

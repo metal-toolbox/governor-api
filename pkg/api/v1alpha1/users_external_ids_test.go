@@ -31,13 +31,12 @@ const (
 	usersMetadataUser  = "00000001-0000-0000-0000-000000000003"
 	usersDeletedUserID = "00000001-0000-0000-0000-000000000002"
 	usersUnknownUserID = "00000001-0000-0000-0000-000000000099"
-	deprecationLink    = `<https://github.com/metal-toolbox/governor-api/blob/main/docs/user-external-ids.md>; rel="deprecation"`
 )
 
 var (
 	metadataUserPairs = []dbtools.ExternalID{
-		{Iss: testIdentityIssuer, ID: "okta-metadata"},
-		{Iss: usersPingIssuer, ID: "ping-metadata"},
+		{Issuer: testIdentityIssuer, ID: "okta-metadata"},
+		{Issuer: usersPingIssuer, ID: "ping-metadata"},
 	}
 	noPairs = []dbtools.ExternalID{}
 )
@@ -69,7 +68,7 @@ func (s *UserTestSuite) resetExternalIDs() {
 
 	for _, p := range metadataUserPairs {
 		_, err := s.db.Exec(`INSERT INTO user_external_ids (user_id, iss, external_id) VALUES ($1, $2, $3)`,
-			usersMetadataUser, p.Iss, p.ID)
+			usersMetadataUser, p.Issuer, p.ID)
 		s.Require().NoError(err)
 	}
 
@@ -100,8 +99,6 @@ type identityResponse struct {
 	Status      string
 	ExternalIDs []dbtools.ExternalID
 	ExternalID  null.String
-	Deprecation string
-	Link        string
 }
 
 func decodeIdentity(t *testing.T, w *httptest.ResponseRecorder) identityResponse {
@@ -115,8 +112,6 @@ func decodeIdentity(t *testing.T, w *httptest.ResponseRecorder) identityResponse
 		Status:      u.Status.String,
 		ExternalIDs: u.ExternalIDs,
 		ExternalID:  u.ExternalID,
-		Deprecation: w.Header().Get("Deprecation"),
-		Link:        w.Header().Get("Link"),
 	}
 }
 
@@ -135,7 +130,7 @@ func (s *UserTestSuite) storedPairs(email string) []dbtools.ExternalID {
 	for rows.Next() {
 		var p dbtools.ExternalID
 
-		s.Require().NoError(rows.Scan(&p.Iss, &p.ID))
+		s.Require().NoError(rows.Scan(&p.Issuer, &p.ID))
 
 		got = append(got, p)
 	}
@@ -189,10 +184,8 @@ func (s *UserTestSuite) TestCreateUserExternalIDs() {
 			wantResp: identityResponse{
 				Email:       "new@example.com",
 				Status:      UserStatusActive,
-				ExternalIDs: []dbtools.ExternalID{{Iss: testIdentityIssuer, ID: "okta-new"}, {Iss: usersPingIssuer, ID: "ping-new"}},
+				ExternalIDs: []dbtools.ExternalID{{Issuer: testIdentityIssuer, ID: "okta-new"}, {Issuer: usersPingIssuer, ID: "ping-new"}},
 				ExternalID:  null.StringFrom("okta-new"),
-				Deprecation: "true",
-				Link:        deprecationLink,
 			},
 			wantAudit: map[string]int{"user.created": 1, "user.external_id.added": 2},
 			wantEvent: events.GovernorEventCreate,
@@ -204,10 +197,8 @@ func (s *UserTestSuite) TestCreateUserExternalIDs() {
 			wantResp: identityResponse{
 				Email:       "new@example.com",
 				Status:      UserStatusActive,
-				ExternalIDs: []dbtools.ExternalID{{Iss: testIdentityIssuer, ID: strings.Repeat("a", 256)}, {Iss: usersPingIssuer, ID: "b"}},
+				ExternalIDs: []dbtools.ExternalID{{Issuer: testIdentityIssuer, ID: strings.Repeat("a", 256)}, {Issuer: usersPingIssuer, ID: "b"}},
 				ExternalID:  null.StringFrom(strings.Repeat("a", 256)),
-				Deprecation: "true",
-				Link:        deprecationLink,
 			},
 			wantAudit: map[string]int{"user.created": 1, "user.external_id.added": 2},
 			wantEvent: events.GovernorEventCreate,
@@ -218,10 +209,8 @@ func (s *UserTestSuite) TestCreateUserExternalIDs() {
 			wantResp: identityResponse{
 				Email:       "new@example.com",
 				Status:      UserStatusActive,
-				ExternalIDs: []dbtools.ExternalID{{Iss: testIdentityIssuer, ID: "okta-new"}},
+				ExternalIDs: []dbtools.ExternalID{{Issuer: testIdentityIssuer, ID: "okta-new"}},
 				ExternalID:  null.StringFrom("okta-new"),
-				Deprecation: "true",
-				Link:        deprecationLink,
 			},
 			wantAudit: map[string]int{"user.created": 1, "user.external_id.added": 1},
 			wantEvent: events.GovernorEventCreate,
@@ -233,8 +222,6 @@ func (s *UserTestSuite) TestCreateUserExternalIDs() {
 				Email:       "new@example.com",
 				Status:      UserStatusPending,
 				ExternalIDs: noPairs,
-				Deprecation: "true",
-				Link:        deprecationLink,
 			},
 			wantAudit: map[string]int{"user.created": 1},
 		},
@@ -245,8 +232,6 @@ func (s *UserTestSuite) TestCreateUserExternalIDs() {
 				Email:       "new@example.com",
 				Status:      UserStatusPending,
 				ExternalIDs: noPairs,
-				Deprecation: "true",
-				Link:        deprecationLink,
 			},
 			wantAudit: map[string]int{"user.created": 1},
 		},
@@ -414,7 +399,7 @@ func (s *UserTestSuite) TestUpdateUserExternalIDs() {
 			userID:    usersMetadataUser,
 			email:     "metadata@example.com",
 			payload:   `{"external_ids": [{"iss": "` + usersPingIssuer + `", "id": "ping-metadata"}]}`,
-			wantPairs: []dbtools.ExternalID{{Iss: usersPingIssuer, ID: "ping-metadata"}},
+			wantPairs: []dbtools.ExternalID{{Issuer: usersPingIssuer, ID: "ping-metadata"}},
 			wantAudit: map[string]int{"user.external_id.removed": 1},
 			wantEvent: events.GovernorEventUpdate,
 		},
@@ -434,8 +419,8 @@ func (s *UserTestSuite) TestUpdateUserExternalIDs() {
 			email:   "metadata@example.com",
 			payload: `{"external_id": "okta-new"}`,
 			wantPairs: []dbtools.ExternalID{
-				{Iss: testIdentityIssuer, ID: "okta-new"},
-				{Iss: usersPingIssuer, ID: "ping-metadata"},
+				{Issuer: testIdentityIssuer, ID: "okta-new"},
+				{Issuer: usersPingIssuer, ID: "ping-metadata"},
 			},
 			wantExtID: null.StringFrom("okta-new"),
 			wantAudit: map[string]int{"user.external_id.added": 1, "user.external_id.removed": 1},
@@ -446,7 +431,7 @@ func (s *UserTestSuite) TestUpdateUserExternalIDs() {
 			userID:    usersTestUserID,
 			email:     "test@example.com",
 			payload:   `{"external_id": "okta-test"}`,
-			wantPairs: []dbtools.ExternalID{{Iss: testIdentityIssuer, ID: "okta-test"}},
+			wantPairs: []dbtools.ExternalID{{Issuer: testIdentityIssuer, ID: "okta-test"}},
 			wantExtID: null.StringFrom("okta-test"),
 			wantAudit: map[string]int{"user.external_id.added": 1},
 			wantEvent: events.GovernorEventUpdate,
@@ -465,7 +450,7 @@ func (s *UserTestSuite) TestUpdateUserExternalIDs() {
 			userID:    usersTestUserID,
 			email:     "test@example.com",
 			payload:   `{"name": "Renamed", "external_ids": [{"iss": "` + usersPingIssuer + `", "id": "ping-test"}]}`,
-			wantPairs: []dbtools.ExternalID{{Iss: usersPingIssuer, ID: "ping-test"}},
+			wantPairs: []dbtools.ExternalID{{Issuer: usersPingIssuer, ID: "ping-test"}},
 			wantAudit: map[string]int{"user.updated": 1, "user.external_id.added": 1},
 			wantEvent: events.GovernorEventUpdate,
 		},
@@ -480,7 +465,7 @@ func (s *UserTestSuite) TestUpdateUserExternalIDs() {
 
 			got := decodeIdentity(s.T(), w)
 			s.Equal(
-				identityResponse{Email: tt.email, Status: UserStatusActive, ExternalIDs: tt.wantPairs, ExternalID: tt.wantExtID, Deprecation: "true", Link: deprecationLink},
+				identityResponse{Email: tt.email, Status: UserStatusActive, ExternalIDs: tt.wantPairs, ExternalID: tt.wantExtID},
 				got,
 			)
 			s.Equal(tt.wantPairs, s.storedPairs(tt.email))
@@ -491,7 +476,7 @@ func (s *UserTestSuite) TestUpdateUserExternalIDs() {
 }
 
 func (s *UserTestSuite) TestUpdateUserExternalIDsAtIssuerWithoutIdentity() {
-	hydraPair := dbtools.ExternalID{Iss: usersHydraIssuer, ID: "hydra-metadata"}
+	hydraPair := dbtools.ExternalID{Issuer: usersHydraIssuer, ID: "hydra-metadata"}
 
 	tests := []struct {
 		name       string
@@ -509,8 +494,8 @@ func (s *UserTestSuite) TestUpdateUserExternalIDsAtIssuerWithoutIdentity() {
 			wantStatus: http.StatusAccepted,
 			wantPairs: []dbtools.ExternalID{
 				hydraPair,
-				{Iss: testIdentityIssuer, ID: "okta-new"},
-				{Iss: usersPingIssuer, ID: "ping-metadata"},
+				{Issuer: testIdentityIssuer, ID: "okta-new"},
+				{Issuer: usersPingIssuer, ID: "ping-metadata"},
 			},
 			wantAudit: map[string]int{"user.external_id.added": 1, "user.external_id.removed": 1},
 			wantEvent: events.GovernorEventUpdate,
@@ -537,8 +522,8 @@ func (s *UserTestSuite) TestUpdateUserExternalIDsAtIssuerWithoutIdentity() {
 			wantStatus: http.StatusAccepted,
 			wantPairs: []dbtools.ExternalID{
 				hydraPair,
-				{Iss: testIdentityIssuer, ID: "okta-new"},
-				{Iss: usersPingIssuer, ID: "ping-metadata"},
+				{Issuer: testIdentityIssuer, ID: "okta-new"},
+				{Issuer: usersPingIssuer, ID: "ping-metadata"},
 			},
 			wantAudit: map[string]int{"user.external_id.added": 1, "user.external_id.removed": 1},
 			wantEvent: events.GovernorEventUpdate,
@@ -550,7 +535,7 @@ func (s *UserTestSuite) TestUpdateUserExternalIDsAtIssuerWithoutIdentity() {
 			s.resetExternalIDs()
 
 			_, err := s.db.Exec(`INSERT INTO user_external_ids (user_id, iss, external_id) VALUES ($1, $2, $3)`,
-				usersMetadataUser, hydraPair.Iss, hydraPair.ID)
+				usersMetadataUser, hydraPair.Issuer, hydraPair.ID)
 			s.Require().NoError(err)
 
 			w := serveUserRequest(s.identityRouter(testIdentityIssuer).updateUser, http.MethodPut, usersMetadataUser, tt.payload)
@@ -648,7 +633,7 @@ func (s *UserTestSuite) TestDeleteUserRemovesExternalIDs() {
 	s.Require().Equal(http.StatusAccepted, w.Code, w.Body.String())
 
 	s.Equal(
-		identityResponse{Email: "metadata@example.com", Status: UserStatusActive, ExternalIDs: noPairs, Deprecation: "true", Link: deprecationLink},
+		identityResponse{Email: "metadata@example.com", Status: UserStatusActive, ExternalIDs: noPairs},
 		decodeIdentity(s.T(), w),
 	)
 	s.Equal(noPairs, s.storedPairs("metadata@example.com"))
@@ -668,7 +653,7 @@ func (s *UserTestSuite) TestGetUserExternalIDs() {
 			userID:  usersMetadataUser,
 			wantResp: identityResponse{
 				Email: "metadata@example.com", Status: UserStatusActive, ExternalIDs: metadataUserPairs,
-				ExternalID: null.StringFrom("okta-metadata"), Deprecation: "true", Link: deprecationLink,
+				ExternalID: null.StringFrom("okta-metadata"),
 			},
 		},
 		{
@@ -677,7 +662,7 @@ func (s *UserTestSuite) TestGetUserExternalIDs() {
 			userID:  usersMetadataUser,
 			wantResp: identityResponse{
 				Email: "metadata@example.com", Status: UserStatusActive, ExternalIDs: metadataUserPairs,
-				ExternalID: null.StringFrom("ping-metadata"), Deprecation: "true", Link: deprecationLink,
+				ExternalID: null.StringFrom("ping-metadata"),
 			},
 		},
 		{
@@ -685,7 +670,6 @@ func (s *UserTestSuite) TestGetUserExternalIDs() {
 			userID: usersMetadataUser,
 			wantResp: identityResponse{
 				Email: "metadata@example.com", Status: UserStatusActive, ExternalIDs: metadataUserPairs,
-				Deprecation: "true", Link: deprecationLink,
 			},
 		},
 		{
@@ -694,7 +678,6 @@ func (s *UserTestSuite) TestGetUserExternalIDs() {
 			userID:  usersTestUserID,
 			wantResp: identityResponse{
 				Email: "test@example.com", Status: UserStatusActive, ExternalIDs: noPairs,
-				Deprecation: "true", Link: deprecationLink,
 			},
 		},
 	}
@@ -726,7 +709,7 @@ func (s *UserTestSuite) TestGetAuthenticatedUserExternalIDs() {
 
 	s.Equal(identityResponse{
 		Email: "metadata@example.com", Status: UserStatusActive, ExternalIDs: metadataUserPairs,
-		ExternalID: null.StringFrom("okta-metadata"), Deprecation: "true", Link: deprecationLink,
+		ExternalID: null.StringFrom("okta-metadata"),
 	}, decodeIdentity(s.T(), w))
 }
 
@@ -744,7 +727,7 @@ func (s *UserTestSuite) TestUpdateAuthenticatedUserExternalIDs() {
 
 	s.Equal(identityResponse{
 		Email: "metadata@example.com", Status: UserStatusActive, ExternalIDs: metadataUserPairs,
-		ExternalID: null.StringFrom("okta-metadata"), Deprecation: "true", Link: deprecationLink,
+		ExternalID: null.StringFrom("okta-metadata"),
 	}, decodeIdentity(s.T(), w))
 }
 
@@ -849,7 +832,6 @@ func (s *UserTestSuite) TestListUsersExternalIDs() {
 			}
 
 			s.Equal(tt.want, got)
-			s.Equal([]string{"true", deprecationLink}, []string{w.Header().Get("Deprecation"), w.Header().Get("Link")})
 		})
 	}
 }
@@ -1050,7 +1032,7 @@ func TestValidateExternalIDsAccepted(t *testing.T) {
 
 	for i := range tenIssuers {
 		tenIssuers[i] = "https://idp" + string(rune('a'+i)) + ".example.com"
-		tenPairs[i] = dbtools.ExternalID{Iss: tenIssuers[i], ID: "id"}
+		tenPairs[i] = dbtools.ExternalID{Issuer: tenIssuers[i], ID: "id"}
 	}
 
 	tests := []struct {
@@ -1060,17 +1042,17 @@ func TestValidateExternalIDsAccepted(t *testing.T) {
 	}{
 		{
 			name:    "id of 256 characters",
-			pairs:   []dbtools.ExternalID{{Iss: testIdentityIssuer, ID: strings.Repeat("a", 256)}},
+			pairs:   []dbtools.ExternalID{{Issuer: testIdentityIssuer, ID: strings.Repeat("a", 256)}},
 			issuers: []string{testIdentityIssuer},
 		},
 		{
 			name:    "id of 1 character",
-			pairs:   []dbtools.ExternalID{{Iss: testIdentityIssuer, ID: "a"}},
+			pairs:   []dbtools.ExternalID{{Issuer: testIdentityIssuer, ID: "a"}},
 			issuers: []string{testIdentityIssuer},
 		},
 		{
 			name:    "issuer of 512 characters",
-			pairs:   []dbtools.ExternalID{{Iss: longIssuer, ID: "a"}},
+			pairs:   []dbtools.ExternalID{{Issuer: longIssuer, ID: "a"}},
 			issuers: []string{longIssuer},
 		},
 		{
@@ -1080,7 +1062,7 @@ func TestValidateExternalIDsAccepted(t *testing.T) {
 		},
 		{
 			name:    "http issuer",
-			pairs:   []dbtools.ExternalID{{Iss: "http://idp.example.com", ID: "a"}},
+			pairs:   []dbtools.ExternalID{{Issuer: "http://idp.example.com", ID: "a"}},
 			issuers: []string{"http://idp.example.com"},
 		},
 	}

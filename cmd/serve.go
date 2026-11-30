@@ -154,18 +154,17 @@ func startAPI(ctx context.Context) error {
 // NOTE: oidc config only works when loading from config file, not env variables,
 // since GetAuthFromFlags expects a slice of oidc structs
 func loadAuthConfigs(v *viper.Viper) (configs.AuthConfigs, error) {
-	authcfgs, err := configs.GetAuthFromFlags(v)
+	auths, err := configs.GetAuthFromFlags(v)
 	if err != nil {
 		return nil, fmt.Errorf("load oidc config: %w", err)
 	}
 
 	// we shouldn't continue if no oidc configs were provided, since that
 	// will allow any unauthenticated requests to succeed in the auth middleware
-	if len(authcfgs) == 0 {
+	if len(auths) == 0 {
 		return nil, ErrNoOIDCConfig
 	}
 
-	auths := configs.AuthConfigs(authcfgs)
 	if err := auths.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid oidc config: %w", err)
 	}

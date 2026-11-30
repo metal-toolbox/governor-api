@@ -10,12 +10,7 @@ the provider and the provider's ID for the user.
 
 The users API returns these identities in the `external_ids` array. The single
 `external_id` string field is deprecated and will be removed in the next
-release. Every response that still carries `external_id` sends these headers:
-
-```text
-Deprecation: true
-Link: <https://github.com/metal-toolbox/governor-api/blob/main/docs/user-external-ids.md>; rel="deprecation"
-```
+release.
 
 ## What `external_id` returns
 
@@ -86,8 +81,16 @@ Each `oidc` entry has an `identity` block:
 | Key | Default | Meaning |
 |---|---|---|
 | `identity.enabled` | `false` | Tokens from this provider resolve to governor users. When `false`, a sign-in through this provider returns `401 user not registered`, also for a user who already has an identity at its issuer. |
-| `identity.autoLink` | `false` | On the first sign-in through this provider, link the identity to the existing active user with the same email. Used only when `identity.enabled` is `true`. |
-| `identity.autoRegister` | `true` | On the first sign-in through this provider, create a user when no user matches. Used only when `identity.enabled` is `true`. |
+
+On the first sign-in through a provider with `identity.enabled: true`, governor
+looks for an active or pending user with the same email, ignoring case, and
+links the identity to that user. When no such user exists, governor creates
+one. A sign-in returns `409` when the matching user already has a different
+identity at the issuer, or when the email belongs to a suspended user.
+
+Linking trusts the email that the provider reports and does not check
+`email_verified`, so set `identity.enabled` only on a provider whose email
+addresses belong to the organization, such as the company SSO.
 
 At least one `oidc` entry must set `identity.enabled: true`. A user cannot
 change their own identities through `PUT /api/v1alpha1/user`.

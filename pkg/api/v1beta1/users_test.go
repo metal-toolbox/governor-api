@@ -30,8 +30,6 @@ const (
 	testIdentityIssuer = "https://idp.example.com"
 	testPingIssuer     = "https://ping.example.com"
 
-	deprecationLink = `<https://github.com/metal-toolbox/governor-api/blob/main/docs/user-external-ids.md>; rel="deprecation"`
-
 	usersAliceID = "00000005-0000-0000-0000-000000000001"
 	usersBobID   = "00000005-0000-0000-0000-000000000002"
 )
@@ -89,8 +87,8 @@ type listedUser struct {
 }
 
 // listUsers runs listUsers with query and returns the status, the error
-// message, the listed users by email, and the Deprecation and Link headers.
-func (s *UsersTestSuite) listUsers(query string) (int, string, map[string]listedUser, []string) {
+// message, and the listed users by email.
+func (s *UsersTestSuite) listUsers(query string) (int, string, map[string]listedUser) {
 	s.T().Helper()
 
 	w := httptest.NewRecorder()
@@ -106,7 +104,7 @@ func (s *UsersTestSuite) listUsers(query string) (int, string, map[string]listed
 
 		s.Require().NoError(json.Unmarshal(w.Body.Bytes(), &e))
 
-		return w.Code, e.Error, nil, nil
+		return w.Code, e.Error, nil
 	}
 
 	var resp PaginationResponse[*User]
@@ -117,16 +115,16 @@ func (s *UsersTestSuite) listUsers(query string) (int, string, map[string]listed
 		got[u.Email] = listedUser{ExternalIDs: u.ExternalIDs, ExternalID: u.ExternalID}
 	}
 
-	return w.Code, "", got, []string{w.Header().Get("Deprecation"), w.Header().Get("Link")}
+	return w.Code, "", got
 }
 
 var (
 	listedAlice = listedUser{
-		ExternalIDs: []dbtools.ExternalID{{Iss: testIdentityIssuer, ID: "okta-alice"}, {Iss: testPingIssuer, ID: "ping-alice"}},
+		ExternalIDs: []dbtools.ExternalID{{Issuer: testIdentityIssuer, ID: "okta-alice"}, {Issuer: testPingIssuer, ID: "ping-alice"}},
 		ExternalID:  null.StringFrom("okta-alice"),
 	}
 	listedBob = listedUser{
-		ExternalIDs: []dbtools.ExternalID{{Iss: testPingIssuer, ID: "ping-bob"}},
+		ExternalIDs: []dbtools.ExternalID{{Issuer: testPingIssuer, ID: "ping-bob"}},
 	}
 )
 
@@ -175,10 +173,9 @@ func (s *UsersTestSuite) TestListUsersExternalIDs() {
 
 	for _, tt := range tests {
 		s.Run(tt.name, func() {
-			code, msg, got, headers := s.listUsers(tt.query)
+			code, msg, got := s.listUsers(tt.query)
 			s.Equal(http.StatusOK, code, msg)
 			s.Equal(tt.want, got)
-			s.Equal([]string{"true", deprecationLink}, headers)
 		})
 	}
 }
@@ -194,7 +191,7 @@ func (s *UsersTestSuite) TestListUsersUnknownIssuer() {
 
 	for _, tt := range tests {
 		s.Run(tt.name, func() {
-			code, msg, _, _ := s.listUsers(tt.query)
+			code, msg, _ := s.listUsers(tt.query)
 			s.Equal(http.StatusUnprocessableEntity, code)
 			s.Equal("invalid iss: not a configured issuer", msg)
 		})
@@ -223,7 +220,7 @@ func (s *UsersTestSuite) TestListUsersDatabaseError() {
 		s.Run(tt.name, func() {
 			tt.setup(s.T())
 
-			code, msg, _, _ := s.listUsers(tt.query)
+			code, msg, _ := s.listUsers(tt.query)
 			s.Equal(http.StatusBadRequest, code)
 			s.True(strings.HasPrefix(msg, "error fetching users: "), msg)
 		})

@@ -88,8 +88,6 @@ func (r *Router) getAuthenticatedUser(c *gin.Context) {
 	resp := r.newUserResponse(ctxUser, externalIDs)
 	resp.NotificationPreferences = notificationPreferences
 
-	setExternalIDDeprecation(c)
-
 	if ctxUser.R == nil {
 		resp.Memberships = []string{}
 		resp.MembershipsDirect = []string{}
@@ -620,6 +618,5 @@ func (r *Router) updateAuthenticatedUser(c *gin.Context) {
 		return
 	}
 
-	setExternalIDDeprecation(c)
 	c.JSON(http.StatusAccepted, r.newUserResponse(ctxUser, externalIDs))
 }

@@ -282,7 +282,7 @@ func TestClient_CreateUser(t *testing.T) {
 				},
 			},
 			req: &v1alpha1.UserReq{
-				ExternalIDs: &[]types.ExternalID{{Iss: "https://sso.example.com/oauth2/default", ID: "000016"}},
+				ExternalIDs: &[]types.ExternalID{{Issuer: "https://sso.example.com/oauth2/default", ID: "000016"}},
 				Name:        "John Trumbull",
 				Email:       "jtrumbull@ct.gov",
 			},
@@ -298,7 +298,7 @@ func TestClient_CreateUser(t *testing.T) {
 				},
 			},
 			req: &v1alpha1.UserReq{
-				ExternalIDs: &[]types.ExternalID{{Iss: "https://sso.example.com/oauth2/default", ID: "000001"}},
+				ExternalIDs: &[]types.ExternalID{{Issuer: "https://sso.example.com/oauth2/default", ID: "000001"}},
 				Name:        "John Trumbull",
 				Email:       "jtrumbull@ct.gov",
 			},
@@ -313,7 +313,7 @@ func TestClient_CreateUser(t *testing.T) {
 				},
 			},
 			req: &v1alpha1.UserReq{
-				ExternalIDs: &[]types.ExternalID{{Iss: "https://sso.example.com/oauth2/default", ID: "999991"}},
+				ExternalIDs: &[]types.ExternalID{{Issuer: "https://sso.example.com/oauth2/default", ID: "999991"}},
 				Name:        "Test One",
 				Email:       "test1@test.gov",
 			},
@@ -329,7 +329,7 @@ func TestClient_CreateUser(t *testing.T) {
 				},
 			},
 			req: &v1alpha1.UserReq{
-				ExternalIDs: &[]types.ExternalID{{Iss: "https://sso.example.com/oauth2/default", ID: "999992"}},
+				ExternalIDs: &[]types.ExternalID{{Issuer: "https://sso.example.com/oauth2/default", ID: "999992"}},
 				Name:        "Test Two",
 				Email:       "test2@test.gov",
 			},
@@ -561,8 +561,8 @@ func TestUserResponseExternalIDs(t *testing.T) {
 	require.NoError(t, json.Unmarshal(testUserResponse, &u))
 
 	assert.Equal(t, []types.ExternalID{
-		{Iss: "https://sso.example.com/oauth2/default", ID: "000016"},
-		{Iss: "https://auth.pingone.example.com/as", ID: "ping-000016"},
+		{Issuer: "https://sso.example.com/oauth2/default", ID: "000016"},
+		{Issuer: "https://auth.pingone.example.com/as", ID: "ping-000016"},
 	}, u.ExternalIDs)
 	assert.Equal(t, null.StringFrom("000016"), u.ExternalID) //nolint:staticcheck // clients still decode the deprecated field for one release
 }
@@ -640,7 +640,7 @@ func TestUserReqExternalIDsFromPublicTypes(t *testing.T) {
 	req := &v1alpha1.UserReq{
 		Name:        "John Trumbull",
 		Email:       "jtrumbull@ct.gov",
-		ExternalIDs: &[]types.ExternalID{{Iss: "https://sso.example.com/oauth2/default", ID: "000016"}},
+		ExternalIDs: &[]types.ExternalID{{Issuer: "https://sso.example.com/oauth2/default", ID: "000016"}},
 	}
 
 	got, err := c.CreateUser(context.TODO(), req)
@@ -652,7 +652,7 @@ func TestUserReqExternalIDsFromPublicTypes(t *testing.T) {
 		"external_ids": [{"iss": "https://sso.example.com/oauth2/default", "id": "000016"}]}`, string(body))
 
 	assert.Equal(t, []types.ExternalID{
-		{Iss: "https://sso.example.com/oauth2/default", ID: "000016"},
-		{Iss: "https://auth.pingone.example.com/as", ID: "ping-000016"},
+		{Issuer: "https://sso.example.com/oauth2/default", ID: "000016"},
+		{Issuer: "https://auth.pingone.example.com/as", ID: "ping-000016"},
 	}, got.ExternalIDs)
 }

@@ -79,7 +79,7 @@ func (s *Server) routers() (*v1alpha.Router, *v1beta.Router) {
 		DB:                    s.DB,
 		EventBus:              s.EventBus,
 		PrimaryIdentityIssuer: primaryIssuer,
-		UserResolution:        s.userResolution,
+		UserResolutionMetrics: s.userResolution,
 	}
 	v1alphaRtr.SetAuthConf(s.Conf.AuthConf)
 

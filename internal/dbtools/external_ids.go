@@ -103,7 +103,7 @@ func auditUserExternalID(
 		ActorID:       actorID,
 		SubjectUserID: null.StringFrom(u.ID),
 		Action:        action,
-		Changeset:     []string{"iss: " + p.Iss, "external_id: " + p.ID},
+		Changeset:     []string{"iss: " + p.Issuer, "external_id: " + p.ID},
 	}
 
 	if err := event.Insert(ctx, exec, boil.Infer()); err != nil {
@@ -144,7 +144,7 @@ func ReplaceUserExternalIDs(
 	removed = []ExternalID{}
 
 	for _, rec := range current {
-		p := ExternalID{Iss: rec.Iss, ID: rec.ExternalID}
+		p := ExternalID{Issuer: rec.Iss, ID: rec.ExternalID}
 		have[p] = struct{}{}
 
 		if _, ok := want[p]; ok {
@@ -166,7 +166,7 @@ func ReplaceUserExternalIDs(
 			continue
 		}
 
-		if _, err := AddUserExternalID(ctx, exec, userID, p.Iss, p.ID); err != nil {
+		if _, err := AddUserExternalID(ctx, exec, userID, p.Issuer, p.ID); err != nil {
 			span.SetStatus(codes.Error, err.Error())
 			return nil, nil, err
 		}
@@ -218,7 +218,7 @@ func ListUserExternalIDs(ctx context.Context, exec boil.ContextExecutor, userIDs
 	}
 
 	for _, rec := range recs {
-		out[rec.UserID] = append(out[rec.UserID], ExternalID{Iss: rec.Iss, ID: rec.ExternalID})
+		out[rec.UserID] = append(out[rec.UserID], ExternalID{Issuer: rec.Iss, ID: rec.ExternalID})
 	}
 
 	return out, nil
@@ -256,7 +256,7 @@ func PrimaryExternalID(pairs []ExternalID, primaryIss string) null.String {
 	}
 
 	for _, p := range pairs {
-		if p.Iss == primaryIss {
+		if p.Issuer == primaryIss {
 			return null.StringFrom(p.ID)
 		}
 	}

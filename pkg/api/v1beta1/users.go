@@ -220,9 +220,6 @@ func (r *Router) listUsers(c *gin.Context) {
 		}
 	}
 
-	c.Header("Deprecation", "true")
-	c.Header("Link", apitypes.ExternalIDDeprecationLink)
-
 	c.JSON(http.StatusOK, &PaginationResponse[*User]{
 		TotalRecordCount: count,
 		Records:          records,

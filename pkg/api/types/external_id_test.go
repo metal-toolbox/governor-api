@@ -9,7 +9,7 @@ import (
 )
 
 func TestExternalIDJSON(t *testing.T) {
-	b, err := json.Marshal(ExternalID{Iss: "https://idp.example.com", ID: "sub"})
+	b, err := json.Marshal(ExternalID{Issuer: "https://idp.example.com", ID: "sub"})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"iss":"https://idp.example.com","id":"sub"}`, string(b))
 }
