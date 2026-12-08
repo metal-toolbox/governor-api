@@ -64,7 +64,11 @@ func migrate(ctx context.Context, command string, args []string) error {
 		return fmt.Errorf("open DB: %w", err)
 	}
 
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			logger.Fatalw("failed to close DB", "error", err)
+		}
+	}()
 
 	return runMigrate(ctx, db, viper.GetViper(), command, args)
 }
