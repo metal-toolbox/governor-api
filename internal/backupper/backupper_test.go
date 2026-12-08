@@ -26,7 +26,7 @@ func migratedDB(t *testing.T) *sqlx.DB {
 
 	db := dbtools.NewPGTestServer(t)
 
-	p, err := psqlmigrations.NewProvider(db, []string{testOktaIssuer})
+	p, err := psqlmigrations.NewProvider(db, psqlmigrations.WithIdentityIssuers(psqlmigrations.StaticIssuers(testOktaIssuer)))
 	require.NoError(t, err)
 
 	_, err = p.Up(context.Background())

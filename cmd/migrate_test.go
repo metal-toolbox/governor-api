@@ -41,6 +41,18 @@ oidc:
       enabled: true
 `
 
+// noOIDCConfig has no oidc block at all.
+const noOIDCConfig = "logging:\n  debug: false\n"
+
+// conflictingIdentityOIDCConfig has two providers on one issuer that disagree
+// on identity.enabled.
+const conflictingIdentityOIDCConfig = identityOIDCConfig + `
+  - enabled: true
+    audience: other-api
+    issuer: ` + testIdentityIssuer + `
+    jwksuri: https://okta.example.com/jwks
+`
+
 const noIdentityOIDCConfig = `
 oidc:
   - enabled: true
@@ -76,7 +88,7 @@ func migratedTestDB(t *testing.T, version int64) *sql.DB {
 
 	db := dbtools.NewPGTestServer(t)
 
-	p, err := psqlmigrations.NewProvider(db, []string{testIdentityIssuer})
+	p, err := psqlmigrations.NewProvider(db, psqlmigrations.WithIdentityIssuers(psqlmigrations.StaticIssuers(testIdentityIssuer)))
 	require.NoError(t, err)
 
 	_, err = p.UpTo(context.Background(), version)
@@ -88,7 +100,7 @@ func migratedTestDB(t *testing.T, version int64) *sql.DB {
 func testDBVersion(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 
-	p, err := psqlmigrations.NewProvider(db, []string{testIdentityIssuer})
+	p, err := psqlmigrations.NewProvider(db, psqlmigrations.WithIdentityIssuers(psqlmigrations.StaticIssuers(testIdentityIssuer)))
 	require.NoError(t, err)
 
 	v, err := p.GetDBVersion(context.Background())
@@ -221,10 +233,11 @@ func TestRunMigratePostgresSpan(t *testing.T) {
 			want: []spanResult{{Name: "runMigrate", Command: "version", Status: codes.Unset}},
 		},
 		{
-			name:    "oidc config is refused",
-			cfg:     noIdentityOIDCConfig,
-			wantErr: configs.ErrNoIdentityProvider,
-			want:    []spanResult{{Name: "runMigrate", Command: "version", Status: codes.Error}},
+			// version never reaches migration 00007, so it needs no provider
+			// with identity.enabled.
+			name: "command succeeds without an identity provider",
+			cfg:  noIdentityOIDCConfig,
+			want: []spanResult{{Name: "runMigrate", Command: "version", Status: codes.Unset}},
 		},
 	}
 
@@ -264,37 +277,52 @@ func TestRunMigratePostgresSpan(t *testing.T) {
 	}
 }
 
+// TestRunMigratePostgresChecksIdentityProviders runs up against an empty
+// database. Migration 00007 owns the check, so a config without exactly one
+// provider with identity.enabled fails inside the migration: 00001 to 00006
+// are committed and the database stays at version 6.
 func TestRunMigratePostgresChecksIdentityProviders(t *testing.T) {
 	tests := []struct {
 		name        string
 		cfg         string
 		wantErr     error
-		wantApplied bool
+		wantVersion int64
 	}{
 		{
 			name:        "provider with identity enabled",
 			cfg:         identityOIDCConfig,
-			wantApplied: true,
+			wantVersion: 8,
 		},
 		{
-			name:    "no provider with identity enabled",
-			cfg:     noIdentityOIDCConfig,
-			wantErr: configs.ErrNoIdentityProvider,
+			name:        "no provider with identity enabled",
+			cfg:         noIdentityOIDCConfig,
+			wantErr:     psqlmigrations.ErrIdentityProviderCount,
+			wantVersion: 6,
 		},
 		{
-			name:    "no oidc config",
-			cfg:     "logging:\n  debug: false\n",
-			wantErr: ginjwt.ErrMissingAuthConfig,
+			name:        "no oidc config",
+			cfg:         noOIDCConfig,
+			wantErr:     psqlmigrations.ErrIdentityProviderCount,
+			wantVersion: 6,
+		},
+		{
+			name:        "providers of one issuer disagree on identity",
+			cfg:         conflictingIdentityOIDCConfig,
+			wantErr:     configs.ErrConflictingIdentityConfig,
+			wantVersion: 6,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			captureGooseLog(t)
+
 			db := dbtools.NewPGTestServer(t)
 
 			err := runMigrate(context.Background(), db, configFor(t, "postgres", tt.cfg), "up", nil)
 			assert.ErrorIs(t, err, tt.wantErr)
-			assert.Equal(t, tt.wantApplied, hasVersionTable(t, db))
+			assert.True(t, hasVersionTable(t, db))
+			assert.Equal(t, tt.wantVersion, testDBVersion(t, db))
 		})
 	}
 }
@@ -304,7 +332,7 @@ func TestRunMigrateCRDBSkipsIdentityCheck(t *testing.T) {
 	db := dbtools.NewPGTestServer(t)
 
 	// No oidc config at all: the crdb branch must not ask for one.
-	err := runMigrate(context.Background(), db, configFor(t, "crdb", "logging:\n  debug: false\n"), "status", nil)
+	err := runMigrate(context.Background(), db, configFor(t, "crdb", noOIDCConfig), "status", nil)
 	require.NoError(t, err)
 
 	// 00002_user_gh_id.sql exists only in the crdb migrations, so goose.RunContext
@@ -312,9 +340,67 @@ func TestRunMigrateCRDBSkipsIdentityCheck(t *testing.T) {
 	assert.Contains(t, gooseLog.String(), "00002_user_gh_id.sql")
 }
 
+// TestRunMigratePostgresWithoutOIDCConfig covers the commands that never
+// apply or revert migration 00007: they must run against a config with no oidc
+// block at all, since nothing reads the identity issuers.
+func TestRunMigratePostgresWithoutOIDCConfig(t *testing.T) {
+	tests := []struct {
+		name    string
+		command string
+		args    []string
+		start   int64
+		wantLog string
+	}{
+		{name: "create", command: "create", args: []string{"add_foo", "sql"}},
+		{name: "fix", command: "fix"},
+		{name: "status", command: "status", start: 6, wantLog: "Pending                  -- 00007_backfill_user_external_ids.go"},
+		{name: "version", command: "version", start: 6, wantLog: "goose: version 6"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gooseLog := captureGooseLog(t)
+
+			db := unconnectedDB(t)
+
+			if tt.start > 0 {
+				db = migratedTestDB(t, tt.start)
+			} else {
+				t.Chdir(t.TempDir())
+				require.NoError(t, os.Mkdir("migrations", 0o750))
+				require.NoError(t, os.WriteFile(filepath.Join("migrations", "00001_initial.sql"), []byte("-- +goose Up\n"), 0o600))
+			}
+
+			err := runMigrate(context.Background(), db, configFor(t, "postgres", noOIDCConfig), tt.command, tt.args)
+			require.NoError(t, err)
+
+			if tt.wantLog != "" {
+				assert.Contains(t, gooseLog.String(), tt.wantLog)
+			}
+		})
+	}
+}
+
+// TestRunMigrateUnsupportedDriver checks that a driver the switch in
+// runMigrate does not name is refused.
 func TestRunMigrateUnsupportedDriver(t *testing.T) {
-	err := runMigrate(context.Background(), unconnectedDB(t), configFor(t, "mysql", identityOIDCConfig), "up", nil)
-	assert.ErrorIs(t, err, ErrUnsupportedDBDriver)
+	tests := []struct {
+		name    string
+		driver  string
+		wantMsg string
+	}{
+		{name: "mysql", driver: "mysql", wantMsg: "unsupported database driver: mysql"},
+		{name: "sqlite", driver: "sqlite", wantMsg: "unsupported database driver: sqlite"},
+		{name: "empty", driver: "", wantMsg: "unsupported database driver: "},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := runMigrate(context.Background(), unconnectedDB(t), configFor(t, tt.driver, noOIDCConfig), "up", nil)
+			assert.ErrorIs(t, err, ErrUnsupportedDBDriver)
+			assert.EqualError(t, err, tt.wantMsg)
+		})
+	}
 }
 
 func TestRunMigratePostgresCreate(t *testing.T) {

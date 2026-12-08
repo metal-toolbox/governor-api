@@ -12,7 +12,7 @@ const testIdentityIssuer = "https://idp.example.com"
 
 // migrateTestDB applies every PostgreSQL migration to a test database.
 func migrateTestDB(db *sql.DB) error {
-	p, err := dbm.NewProvider(db, []string{testIdentityIssuer})
+	p, err := dbm.NewProvider(db, dbm.WithIdentityIssuers(dbm.StaticIssuers(testIdentityIssuer)))
 	if err != nil {
 		return err
 	}

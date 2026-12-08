@@ -51,7 +51,7 @@ func migratedTo(t *testing.T, version int64, users []seedUser) *sql.DB {
 	ctx := context.Background()
 	db := dbtools.NewPGTestServer(t)
 
-	p, err := NewProvider(db, []string{testIssuer})
+	p, err := NewProvider(db, WithIdentityIssuers(StaticIssuers(testIssuer)))
 	require.NoError(t, err)
 
 	_, err = p.UpTo(ctx, 6)
@@ -75,7 +75,7 @@ func migratedTo(t *testing.T, version int64, users []seedUser) *sql.DB {
 func dbVersion(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 
-	p, err := NewProvider(db, []string{testIssuer})
+	p, err := NewProvider(db, WithIdentityIssuers(StaticIssuers(testIssuer)))
 	require.NoError(t, err)
 
 	v, err := p.GetDBVersion(context.Background())
@@ -226,7 +226,7 @@ func TestBackfillMigrationUp(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			db := migratedTo(t, 6, tt.users)
 
-			p, err := NewProvider(db, tt.issuers)
+			p, err := NewProvider(db, WithIdentityIssuers(StaticIssuers(tt.issuers...)))
 			require.NoError(t, err)
 
 			_, err = p.UpTo(context.Background(), 7)
@@ -316,7 +316,7 @@ func TestBackfillMigrationDown(t *testing.T) {
 			_, err = db.ExecContext(ctx, `UPDATE users SET external_id = NULL`)
 			require.NoError(t, err)
 
-			p, err := NewProvider(db, tt.issuers)
+			p, err := NewProvider(db, WithIdentityIssuers(StaticIssuers(tt.issuers...)))
 			require.NoError(t, err)
 
 			_, err = p.DownTo(ctx, 6)
@@ -352,7 +352,7 @@ func TestBackfillMigrationLogsRowCount(t *testing.T) {
 
 			core, logs := observer.New(zapcore.DebugLevel)
 
-			p, err := NewProvider(db, []string{testIssuer}, WithLogger(zap.New(core)))
+			p, err := NewProvider(db, WithIdentityIssuers(StaticIssuers(testIssuer)), WithLogger(zap.New(core)))
 			require.NoError(t, err)
 
 			_, err = p.UpTo(context.Background(), 7)
@@ -399,4 +399,39 @@ func TestSoleIssuerOne(t *testing.T) {
 	iss, err := soleIssuer([]string{testIssuer})
 	assert.NoError(t, err)
 	assert.Equal(t, testIssuer, iss)
+}
+
+// TestBackfillMigrationResolverError checks that a resolver failure stops
+// migration 00007, up and down, instead of being reported as no issuer at all.
+func TestBackfillMigrationResolverError(t *testing.T) {
+	tests := []struct {
+		name        string
+		start       int64
+		target      int64
+		wantVersion int64
+	}{
+		{name: "up", start: 6, target: 7, wantVersion: 6},
+		{name: "down", start: 7, target: 6, wantVersion: 7},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := migratedTo(t, tt.start, backfillSeed)
+
+			resolver := func() ([]string, error) { return nil, errTestResolver }
+
+			p, err := NewProvider(db, WithIdentityIssuers(resolver))
+			require.NoError(t, err)
+
+			if tt.target > tt.start {
+				_, err = p.UpTo(ctx, tt.target)
+			} else {
+				_, err = p.DownTo(ctx, tt.target)
+			}
+
+			assert.ErrorIs(t, err, errTestResolver)
+			assert.Equal(t, tt.wantVersion, dbVersion(t, db))
+		})
+	}
 }

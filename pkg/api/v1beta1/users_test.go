@@ -43,7 +43,7 @@ type UsersTestSuite struct {
 func (s *UsersTestSuite) SetupSuite() {
 	s.db = dbtools.NewPGTestServer(s.T())
 
-	p, err := dbm.NewProvider(s.db, []string{testIdentityIssuer})
+	p, err := dbm.NewProvider(s.db, dbm.WithIdentityIssuers(dbm.StaticIssuers(testIdentityIssuer)))
 	s.Require().NoError(err)
 
 	_, err = p.Up(context.Background())

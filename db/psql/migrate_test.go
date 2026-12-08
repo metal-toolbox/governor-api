@@ -3,6 +3,9 @@ package psql
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
@@ -12,6 +15,9 @@ import (
 )
 
 const testIssuer = "https://okta.example.com/oauth2/default"
+
+// errTestResolver is what the test IdentityIssuersFunc fails with.
+var errTestResolver = errors.New("resolve identity issuers")
 
 type sourceRef struct {
 	Version int64
@@ -31,7 +37,7 @@ func TestNewProviderSources(t *testing.T) {
 	require.NoError(t, goose.SetGlobalMigrations(goose.NewGoMigration(99, nil, nil)))
 	t.Cleanup(goose.ResetGlobalMigrations)
 
-	p, err := NewProvider(db, []string{testIssuer})
+	p, err := NewProvider(db, WithIdentityIssuers(StaticIssuers(testIssuer)))
 	require.NoError(t, err)
 
 	got := []sourceRef{}
@@ -88,7 +94,9 @@ func TestRunContextUp(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			db := migratedTo(t, 6, backfillSeed)
 
-			err := RunContext(context.Background(), db, tt.issuers, "up", nil)
+			m := NewMigrator(WithIdentityIssuers(StaticIssuers(tt.issuers...)))
+
+			err := m.RunContext(context.Background(), db, "up", nil)
 			assert.ErrorIs(t, err, tt.wantErr)
 			assertGooseGlobalsReset(t)
 
@@ -106,8 +114,84 @@ func TestRunContextIgnoresEarlierRegistrations(t *testing.T) {
 	require.NoError(t, goose.SetGlobalMigrations(goose.NewGoMigration(99, nil, nil)))
 	t.Cleanup(goose.ResetGlobalMigrations)
 
-	require.NoError(t, RunContext(context.Background(), db, []string{testIssuer}, "up", nil))
+	m := NewMigrator(WithIdentityIssuers(StaticIssuers(testIssuer)))
+	require.NoError(t, m.RunContext(context.Background(), db, "up", nil))
 	assert.Equal(t, int64(8), dbVersion(t, db))
+}
+
+// TestMigratorWithoutIdentityIssuers checks the default resolver: a Migrator
+// built without WithIdentityIssuers reports no issuer at all, exactly as an
+// empty issuer list does.
+func TestMigratorWithoutIdentityIssuers(t *testing.T) {
+	db := migratedTo(t, 6, backfillSeed)
+
+	err := NewMigrator().RunContext(context.Background(), db, "up", nil)
+	assert.ErrorIs(t, err, ErrIdentityProviderCount)
+	assert.ErrorContains(t, err, "found 0")
+	assert.Equal(t, int64(6), dbVersion(t, db))
+}
+
+// TestMigratorResolvesIssuersLazily checks that the issuers are read when
+// migration 00007 runs and not before: the commands that never reach it must
+// run with a resolver that cannot answer.
+func TestMigratorResolvesIssuersLazily(t *testing.T) {
+	tests := []struct {
+		name    string
+		command string
+		args    []string
+		start   int64
+		wantErr error
+	}{
+		{name: "create", command: "create", args: []string{"add_foo", "sql"}},
+		{name: "fix", command: "fix"},
+		{name: "status", command: "status", start: 6},
+		{name: "version", command: "version", start: 6},
+		{name: "up reads the issuers", command: "up", start: 6, wantErr: errTestResolver},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			resolver := func() ([]string, error) {
+				calls++
+
+				return nil, errTestResolver
+			}
+
+			db := unconnectedDB(t)
+			if tt.start > 0 {
+				db = migratedTo(t, tt.start, nil)
+			} else {
+				t.Chdir(t.TempDir())
+				require.NoError(t, os.Mkdir("migrations", 0o750))
+				require.NoError(t, os.WriteFile(filepath.Join("migrations", "00001_initial.sql"), []byte("-- +goose Up\n"), 0o600))
+			}
+
+			m := NewMigrator(WithIdentityIssuers(resolver))
+
+			err := m.RunContext(context.Background(), db, tt.command, tt.args)
+			assert.ErrorIs(t, err, tt.wantErr)
+
+			if tt.wantErr == nil {
+				assert.Equal(t, 0, calls, "the issuers must not be read")
+			} else {
+				assert.Positive(t, calls, "the issuers must be read")
+			}
+		})
+	}
+}
+
+// unconnectedDB returns a *sql.DB that never connects, for commands that do
+// not touch the database.
+func unconnectedDB(t *testing.T) *sql.DB {
+	t.Helper()
+
+	db, err := sql.Open("pgx", "postgres://unused.invalid/governor")
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = db.Close() })
+
+	return db
 }
 
 // assertGooseGlobalsReset checks that goose's package-level API is back to

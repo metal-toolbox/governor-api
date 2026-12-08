@@ -78,7 +78,7 @@ func TestDropUsersExternalIDDown(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			db := migratedTo(t, 8, backfillSeed)
 
-			p, err := NewProvider(db, []string{testIssuer})
+			p, err := NewProvider(db, WithIdentityIssuers(StaticIssuers(testIssuer)))
 			require.NoError(t, err)
 
 			_, err = p.DownTo(context.Background(), tt.downTo)
@@ -114,7 +114,7 @@ func TestDropUsersExternalIDDownIndex(t *testing.T) {
 			ctx := context.Background()
 			db := migratedTo(t, 8, nil)
 
-			p, err := NewProvider(db, []string{testIssuer})
+			p, err := NewProvider(db, WithIdentityIssuers(StaticIssuers(testIssuer)))
 			require.NoError(t, err)
 
 			_, err = p.DownTo(ctx, 7)

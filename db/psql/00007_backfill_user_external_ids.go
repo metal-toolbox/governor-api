@@ -31,9 +31,12 @@ var ErrExternalIDLength = errors.New("migration 00007 needs every active users.e
 // users.external_id into user_external_ids under the one identity issuer. Down
 // copies that issuer's records back into users.external_id and deletes them; it
 // runs after the column drop has been rolled back, which re-adds the column empty.
-func newBackfillMigration(identityIssuers []string, logger *zap.Logger) *goose.Migration {
+//
+// Up and down read the issuers from identityIssuers when they run, so a
+// command that never applies or reverts 00007 never needs an oidc config.
+func newBackfillMigration(identityIssuers IdentityIssuersFunc, logger *zap.Logger) *goose.Migration {
 	up := func(ctx context.Context, tx *sql.Tx) error {
-		iss, err := soleIssuer(identityIssuers)
+		iss, err := resolveSoleIssuer(identityIssuers)
 		if err != nil {
 			return err
 		}
@@ -65,7 +68,7 @@ func newBackfillMigration(identityIssuers []string, logger *zap.Logger) *goose.M
 	}
 
 	down := func(ctx context.Context, tx *sql.Tx) error {
-		iss, err := soleIssuer(identityIssuers)
+		iss, err := resolveSoleIssuer(identityIssuers)
 		if err != nil {
 			return err
 		}
@@ -99,6 +102,16 @@ func newBackfillMigration(identityIssuers []string, logger *zap.Logger) *goose.M
 	m.Source = "00007_backfill_user_external_ids.go"
 
 	return m
+}
+
+// resolveSoleIssuer reads the identity issuers and returns the only one.
+func resolveSoleIssuer(identityIssuers IdentityIssuersFunc) (string, error) {
+	issuers, err := identityIssuers()
+	if err != nil {
+		return "", fmt.Errorf("read identity issuers: %w", err)
+	}
+
+	return soleIssuer(issuers)
 }
 
 // soleIssuer returns the only identity issuer. The check does not depend on
