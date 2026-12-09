@@ -34,6 +34,22 @@ var (
 	ErrBadRequest = errors.New("bad request")
 	// ErrRemoveActiveRecord is returned when trying to remove an active record
 	ErrRemoveActiveRecord = fmt.Errorf("%w: cannot remove active record", ErrBadRequest)
+	// ErrEmailExists is returned when a first sign-in would register a user
+	// whose email belongs to an existing user that it may not link, such as a
+	// suspended one.
+	ErrEmailExists = errors.New("a user with this email exists")
+	// ErrLinkedToOtherIdentity is returned when a first sign-in matches a user
+	// by email that already has a different identity at the same issuer.
+	ErrLinkedToOtherIdentity = errors.New("user already linked to a different identity for this issuer")
+	// ErrBothExternalIDFields is returned when a user request sets both the
+	// deprecated external_id and external_ids.
+	ErrBothExternalIDFields = errors.New("use either external_id or external_ids, not both")
+	// ErrNoPrimaryIdentityIssuer is returned when a user request sets the
+	// deprecated external_id and no provider has identity.enabled to map it to.
+	ErrNoPrimaryIdentityIssuer = errors.New("external_id needs an oidc provider with identity.enabled; use external_ids")
+	// ErrInvalidExternalIDs is returned when the external_ids of a user request
+	// break a constraint; the wrapping error names it.
+	ErrInvalidExternalIDs = errors.New("invalid external_ids")
 )
 
 func sendError(c *gin.Context, code int, msg string) {

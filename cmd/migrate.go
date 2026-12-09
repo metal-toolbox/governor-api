@@ -3,16 +3,28 @@ package cmd
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 
 	_ "github.com/cockroachdb/cockroach-go/v2/crdb/crdbpgxv5" // crdb retries and postgres interface
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/metal-toolbox/hollow-toolbox/ginjwt"
 	"github.com/pressly/goose/v3"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
+	governordb "github.com/metal-toolbox/governor-api/db"
 	crdbmigrations "github.com/metal-toolbox/governor-api/db/crdb"
 	psqlmigrations "github.com/metal-toolbox/governor-api/db/psql"
+	"github.com/metal-toolbox/governor-api/pkg/configs"
 )
+
+// cmdTracerName names the tracer of the migration spans.
+const cmdTracerName = "github.com/metal-toolbox/governor-api/cmd"
 
 // migrateCmd represents the migrate command
 var migrateCmd = &cobra.Command{
@@ -34,8 +46,8 @@ create NAME [sql|go] Creates new migration file with the current timestamp
 fix                  Apply sequential ordering to migrations
 	`,
 	Args: cobra.MinimumNArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		migrate(cmd.Context(), args[0], args[1:])
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return migrate(cmd.Context(), args[0], args[1:])
 	},
 }
 
@@ -46,10 +58,10 @@ func init() {
 	viperBindFlag("db.driver", migrateCmd.PersistentFlags().Lookup("db-driver"))
 }
 
-func migrate(ctx context.Context, command string, args []string) {
+func migrate(ctx context.Context, command string, args []string) error {
 	db, err := goose.OpenDBWithDriver("postgres", viper.GetString("db.uri"))
 	if err != nil {
-		logger.Fatalw("failed to open DB", "error", err)
+		return fmt.Errorf("open DB: %w", err)
 	}
 
 	defer func() {
@@ -58,25 +70,100 @@ func migrate(ctx context.Context, command string, args []string) {
 		}
 	}()
 
-	switch viper.GetString("db.driver") {
-	case "postgres":
-		goose.SetBaseFS(psqlmigrations.Migrations)
-	case "crdb":
-		goose.SetBaseFS(crdbmigrations.Migrations)
-	default:
-		logger.Fatalw("unsupported database driver", "driver", viper.GetString("db.driver"))
-	}
+	return runMigrate(ctx, db, viper.GetViper(), command, args)
+}
 
-	if err := goose.RunContext(ctx, command, db, "migrations", args...); err != nil {
-		logger.Fatalw("migrate command failed", "command", command, "error", err)
+// identityIssuersFrom returns the resolver migration 00007 reads its issuers
+// from: the issuers of the oidc providers with identity.enabled in v, in
+// config order. A config with no oidc block at all, or with no identity
+// provider, is left to 00007, which reports "found 0" rather than the command
+// failing on a missing config; a config that is present but invalid, or whose
+// providers of one issuer disagree on identity.enabled, still fails.
+func identityIssuersFrom(v *viper.Viper) psqlmigrations.IdentityIssuersFunc {
+	return func() ([]string, error) {
+		auths, err := configs.GetAuthFromFlags(v)
+		if err != nil {
+			if errors.Is(err, ginjwt.ErrMissingAuthConfig) {
+				return nil, nil
+			}
+
+			return nil, fmt.Errorf("load oidc config: %w", err)
+		}
+
+		if err := auths.Validate(); err != nil && !errors.Is(err, configs.ErrNoIdentityProvider) {
+			return nil, fmt.Errorf("validate oidc config: %w", err)
+		}
+
+		return auths.IdentityIssuers(), nil
 	}
 }
 
-// RunMigration is meant to assist when manually running a migration or when the migration is embedded.
-func RunMigration(db *sql.DB) {
-	goose.SetBaseFS(psqlmigrations.Migrations)
+// runMigrate runs a migrate command against db with the driver configured in
+// v. On PostgreSQL the oidc providers of v are read by migration 00007 when it
+// runs, so create, fix, status and version work without an oidc config.
+func runMigrate(ctx context.Context, db *sql.DB, v *viper.Viper, command string, args []string) error {
+	driver := v.GetString("db.driver")
 
-	if err := goose.Up(db, "migrations"); err != nil {
-		logger.Fatalw("migration failed", "error", err)
+	ctx, span := otel.GetTracerProvider().Tracer(cmdTracerName).Start(ctx, "runMigrate",
+		trace.WithAttributes(attribute.String("migration.command", command), attribute.String("db.driver", driver)))
+	defer span.End()
+
+	var migrator governordb.Migrator
+
+	switch driver {
+	case "postgres":
+		// The resolver closes over v, so migration 00007 reads the identity
+		// issuers from that config when it runs, and the commands that never
+		// reach 00007 need no oidc config at all.
+		migrator = psqlmigrations.NewMigrator(
+			psqlmigrations.WithIdentityIssuers(identityIssuersFrom(v)),
+			psqlmigrations.WithLogger(logger.Desugar()),
+		)
+	case "crdb":
+		migrator = crdbmigrations.NewMigrator()
+	default:
+		return spanError(span, fmt.Errorf("%w: %s", ErrUnsupportedDBDriver, driver))
 	}
+
+	if err := migrator.RunContext(ctx, db, command, args); err != nil {
+		return spanError(span, fmt.Errorf("migrate %s: %w", command, err))
+	}
+
+	return nil
+}
+
+// RunMigration applies every pending PostgreSQL migration, as the service does
+// at start-up. auths are the oidc providers; migration 00007 needs exactly one
+// of them with identity.enabled when it is still pending. It runs through the
+// goose Provider, so it touches none of goose's package-level state.
+func RunMigration(ctx context.Context, db *sql.DB, auths configs.AuthConfigs) error {
+	ctx, span := otel.GetTracerProvider().Tracer(cmdTracerName).Start(ctx, "RunMigration")
+	defer span.End()
+
+	p, err := psqlmigrations.NewProvider(db,
+		psqlmigrations.WithIdentityIssuers(psqlmigrations.StaticIssuers(auths.IdentityIssuers()...)),
+		psqlmigrations.WithLogger(logger.Desugar()),
+	)
+	if err != nil {
+		return spanError(span, fmt.Errorf("migration provider: %w", err))
+	}
+
+	results, err := p.Up(ctx)
+	if err != nil {
+		return spanError(span, fmt.Errorf("run migrations: %w", err))
+	}
+
+	for _, r := range results {
+		logger.Infow("applied migration", "version", r.Source.Version, "source", r.Source.Path, "duration_ms", r.Duration.Milliseconds())
+	}
+
+	return nil
+}
+
+// spanError records err on span, marks the span failed and returns err.
+func spanError(span trace.Span, err error) error {
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
+
+	return err
 }

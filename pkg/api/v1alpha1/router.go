@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	"io"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jmoiron/sqlx"
@@ -13,6 +14,7 @@ import (
 	"github.com/metal-toolbox/hollow-toolbox/ginjwt"
 
 	"github.com/metal-toolbox/governor-api/internal/eventbus"
+	"github.com/metal-toolbox/governor-api/internal/metrics"
 	"github.com/metal-toolbox/governor-api/pkg/configs"
 )
 
@@ -29,10 +31,53 @@ type Router struct {
 	AuditLogWriter io.Writer
 	AuditMW        *ginaudit.Middleware
 	AuthMW         *ginauth.MultiTokenMiddleware
-	AuthConf       []configs.Auth
 	DB             *sqlx.DB
 	EventBus       *eventbus.Client
 	Logger         *zap.Logger
+	// PrimaryIdentityIssuer is the issuer of the first oidc provider with
+	// identity.enabled, or "" when there is none. The deprecated external_id
+	// field of a user is the user's identity at this issuer.
+	PrimaryIdentityIssuer string
+	// UserResolutionMetrics records how signed-in users are resolved. nil records nothing.
+	UserResolutionMetrics *metrics.UserResolution
+
+	// AuthConf holds the oidc providers. Prefer SetAuthConf, which copies the
+	// slice and builds the issuer lookup up front; a Router built as a struct
+	// literal may set this field directly and pays one scan per lookup.
+	AuthConf configs.AuthConfigs
+
+	// authByIssuer is AuthConf keyed by issuer, built by SetAuthConf. nil means
+	// no lookup was built and authForIssuer scans AuthConf instead. For an
+	// issuer with several entries it holds the first;
+	// configs.AuthConfigs.Validate rejects at startup any config whose entries
+	// for one issuer have different identity settings, so that entry stands for
+	// all of them.
+	authByIssuer map[string]configs.Auth
+}
+
+// SetAuthConf sets the oidc providers and builds their issuer lookup. It copies
+// the slice, so the two agree even when the caller changes its own later.
+func (r *Router) SetAuthConf(auths configs.AuthConfigs) {
+	r.AuthConf = slices.Clone(auths)
+	r.authByIssuer = r.AuthConf.ByIssuer()
+}
+
+// authForIssuer returns the oidc provider configured for iss. It uses the
+// lookup SetAuthConf built, and falls back to scanning AuthConf when a Router
+// was built as a struct literal and never had one built.
+func (r *Router) authForIssuer(iss string) (configs.Auth, bool) {
+	if r.authByIssuer != nil {
+		ac, ok := r.authByIssuer[iss]
+		return ac, ok
+	}
+
+	for _, ac := range r.AuthConf {
+		if ac.Issuer == iss {
+			return ac, true
+		}
+	}
+
+	return configs.Auth{}, false
 }
 
 // Routes sets up protected routes and sets the scopes for said routes

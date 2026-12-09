@@ -1,5 +1,5 @@
-ARG VARIANT=bullseye
-ARG GO_VERSION=1.24
+ARG VARIANT=bookworm
+ARG GO_VERSION=1.27
 
 # Used to install postgres into the devcontainer
 FROM mcr.microsoft.com/vscode/devcontainers/go:${GO_VERSION}-${VARIANT}
