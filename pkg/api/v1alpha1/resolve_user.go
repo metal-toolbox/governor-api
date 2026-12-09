@@ -77,7 +77,7 @@ func (r *Router) resolveUser(c *gin.Context, autoProvision bool, mods ...qm.Quer
 
 	span.SetAttributes(attribute.String("iss", iss))
 
-	ac, ok := r.authByIssuer[iss]
+	ac, ok := r.authForIssuer(iss)
 	if !ok {
 		sendError(c, http.StatusUnauthorized, "unknown issuer")
 		return nil, false
@@ -239,7 +239,7 @@ func (r *Router) verifiedUserInfo(ctx context.Context, c *gin.Context, sub strin
 	infoCtx, cancel := context.WithTimeout(ctx, userInfoTimeout)
 	defer cancel()
 
-	userInfo, err := auth.UserInfoFromJWT(infoCtx, authzHeader[expectedAuthzHeaderParts-1], r.authConf)
+	userInfo, err := auth.UserInfoFromJWT(infoCtx, authzHeader[expectedAuthzHeaderParts-1], r.AuthConf)
 	if err != nil {
 		r.Logger.Debug("error retrieving userinfo", zap.Error(err))
 		sendError(c, http.StatusBadRequest, "error retrieving userinfo")

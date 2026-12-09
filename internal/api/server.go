@@ -139,7 +139,7 @@ func (s *Server) setup() *gin.Engine {
 	// metrics are registered there too.
 	userResolution, err := metrics.NewUserResolution(prometheus.DefaultRegisterer)
 	if err != nil {
-		s.Conf.Logger.Sugar().Fatalw("failed to register user resolution metrics", "error", err)
+		s.Conf.Logger.Fatal("failed to register user resolution metrics", zap.Error(err))
 	}
 
 	s.userResolution = userResolution
